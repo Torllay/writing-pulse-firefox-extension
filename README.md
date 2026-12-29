@@ -1,10 +1,10 @@
-# Writing Pulse (Firefox Extension v1.0.20)
+# Writing Pulse (Firefox Extension v1.0.21)
 
 A local, zero-server Firefox Manifest V3 extension that brings together your Steam and Backloggd reviews and all published Steam guides, tracks engagement over time, highlights wording differences, and caches snapshots locally inside Firefox storage.
 
 ## Quick install (for immediate testing)
 
-1. Unzip `writing-pulse-firefox-v1.0.20.zip` into a permanent folder.
+1. Unzip `writing-pulse-firefox-v1.0.21.zip` into a permanent folder.
 2. Open Firefox and go to `about:debugging`.
 3. Click **This Firefox** in the left menu.
 4. Click **Load Temporary Add-on...**.
@@ -54,7 +54,7 @@ Temporary add-ons stay loaded until Firefox closes.
 Standard Firefox release builds require extensions to be signed by Mozilla. You can keep it private (not listed publicly) using an unlisted signature on `addons.mozilla.org`:
 
 1. Create a free developer account on `addons.mozilla.org`.
-2. Run `web-ext sign --source-dir ext_v115 --channel unlisted` (or upload `writing-pulse-firefox-v1.0.20.zip` under **On your own** in the Developer Hub).
+2. Run `web-ext sign --source-dir ext_v115 --channel unlisted` (or upload `writing-pulse-firefox-v1.0.21.zip` under **On your own** in the Developer Hub).
 3. Install the signed `.xpi` file Mozilla returns. It will stay permanently installed across restarts.
 
 ## Files included
@@ -132,7 +132,8 @@ You can also add an individual Steam guide URL manually. Manually added guide ID
 - The default score mismatch alert threshold is 1.0/10, equivalent to half a Backloggd star. Scores involved in a mismatch are highlighted in red. The threshold remains adjustable in Settings.
 
 
-## v1.0.20
+## v1.0.21
 
-- Matched the Review playground modal and editor background to the dashboard's existing dark surface theme.
-- Added a full-screen reading mode that expands the preview to the full viewport and hides the source editor. Use Escape or Exit full screen to return to editing.
+- Replaced the Steam preview's hardcoded blue-grey panel with the dashboard's existing dark surface color and text color.
+- Fixed full-screen reading mode so the preview container grows with the complete formatted review instead of stretching or clipping inside a fixed-height flex area. Long reviews scroll in the reading workspace while the preview itself keeps its natural content height.
+- Preserved the editor, formatting toolbar, character counter, and Escape or Exit full screen behavior.

@@ -971,10 +971,10 @@ h2 {
 .playground-header-actions { display:flex; align-items:center; gap:8px; flex:0 0 auto; }
 .modal-backdrop.is-reading { padding:0; }
 .playground-card.is-reading { width:100vw; max-width:none; height:100vh; max-height:none; border:0; border-radius:0; }
-.playground-card.is-reading .playground-workspace { grid-template-columns:minmax(0,1fr); flex:1; min-height:0; overflow:auto; }
+.playground-card.is-reading .playground-workspace { grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; align-content:start; flex:1 1 auto; min-height:0; overflow-x:hidden; overflow-y:auto; }
 .playground-card.is-reading .playground-pane:first-child { display:none; }
-.playground-card.is-reading .playground-pane + .playground-pane { border:0; min-height:0; padding:24px clamp(18px,7vw,100px); }
-.playground-card.is-reading .steam-preview { min-height:0; flex:1; padding:clamp(18px,3vw,42px); font-size:15px; line-height:1.8; }
+.playground-card.is-reading .playground-pane + .playground-pane { display:flex; flex:0 0 auto; border:0; min-height:0; padding:24px clamp(18px,7vw,100px); }
+.playground-card.is-reading .steam-preview { box-sizing:border-box; display:block; width:100%; height:auto; min-height:0; flex:0 0 auto; overflow:visible; padding:clamp(18px,3vw,42px); font-size:15px; line-height:1.8; }
 .playground-card.is-reading .steam-preview h1 { font-size:30px; }
 .playground-card.is-reading .steam-preview h2 { font-size:22px; }
 .playground-toolbar { display:flex; flex-wrap:wrap; gap:7px; padding:10px 20px; border-bottom:1px solid var(--border); }
@@ -987,7 +987,7 @@ h2 {
 .playground-pane-title { color:var(--muted); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; }
 #playgroundInput { width:100%; min-height:390px; flex:1; resize:vertical; border:1px solid var(--border-strong); border-radius:9px; padding:12px; background:var(--bg); color:var(--text); font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; }
 #playgroundInput:focus { outline:1px solid rgba(255,255,255,.35); }
-.steam-preview { min-height:390px; padding:14px; border:1px solid var(--border); border-radius:9px; background:#171a21; color:#c6d4df; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.steam-preview { box-sizing:border-box; min-height:390px; height:auto; padding:14px; border:1px solid var(--border); border-radius:9px; background:var(--surface-2); color:var(--text); font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 .steam-preview h1 { font-size:22px; line-height:1.25; margin:4px 0 12px; color:#fff; }
 .steam-preview h2 { font-size:17px; margin:4px 0 10px; color:#fff; }
 .steam-preview strong { color:#fff; }
