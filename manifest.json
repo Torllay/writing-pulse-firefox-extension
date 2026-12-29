@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Writing Pulse",
-  "version": "1.0.21",
+  "version": "1.0.22",
   "description": "Local Firefox writing dashboard syncing Steam and Backloggd reviews, comparing written scores, and providing a Steam-style review playground with full-screen reading mode and an 8,000-character counter.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -19,6 +19,9 @@
           "none"
         ]
       }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
     }
   },
   "permissions": [
