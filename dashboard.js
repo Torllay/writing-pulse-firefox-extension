@@ -1,0 +1,1791 @@
+(function () {
+  "use strict";
+
+  const DEFAULT_SETTINGS = {
+    steamUrl: "https://steamcommunity.com/id/Torllay/reviews",
+    backloggdUrl: "https://backloggd.com/u/Torllay/reviews/",
+    maxPages: 25,
+    autoRefreshOnLaunch: false,
+    ignoreTrailingScore: true,
+    ignoreBareTrailingScore: true,
+    strictDiff: false,
+    scoreTolerance: 1.0
+  };
+
+  const state = {
+    settings: Object.assign({}, DEFAULT_SETTINGS),
+    steamReviews: [],
+    backloggdReviews: [],
+    voteSnapshot: null,
+    voteChanges: [],
+    voteHistory: [],
+    guides: [],
+    manualGuides: [],
+    activeRefreshId: null,
+    appNameCache: {},
+    merged: [],
+    lastUpdated: null,
+    diagnostics: null,
+    filter: "all",
+    sort: "helpful",
+    sortDirection: "desc",
+    search: "",
+    syncing: false,
+    activeDiffItem: null,
+    activeBackloggdRequestId: null,
+    backloggdFallbackTimer: null
+  };
+
+  const els = {};
+  const reviewSearchCache = new WeakMap();
+
+  function getReviewSearchIndex(review) {
+    if (!review || typeof review !== "object") return { raw: "", normalized: "" };
+    if (reviewSearchCache.has(review)) return reviewSearchCache.get(review);
+    const titles = [review.title, review.rawTitle || ""].filter(Boolean);
+    const index = {
+      raw: [review.title, review.rawTitle || "", review.appId, review.reviewUrl, review.text, review.edition, review.editionHint].join(" ").toLowerCase(),
+      normalized: titles.map(window.ReviewParsers.normalizeTitleKey).join(" ")
+    };
+    reviewSearchCache.set(review, index);
+    return index;
+  }
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function clearEl(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function makeEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  // Backloggd's current brand mark: white B with the light-blue underline.
+  function createBackloggdLogoSvg() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "source-logo-svg backloggd-logo-svg");
+    svg.setAttribute("aria-hidden", "true");
+
+    const bg = document.createElementNS(ns, "rect");
+    bg.setAttribute("x", "0");
+    bg.setAttribute("y", "0");
+    bg.setAttribute("width", "24");
+    bg.setAttribute("height", "24");
+    bg.setAttribute("rx", "3");
+    bg.setAttribute("fill", "#15161b");
+    svg.appendChild(bg);
+
+    const letter = document.createElementNS(ns, "text");
+    letter.setAttribute("x", "12");
+    letter.setAttribute("y", "17.3");
+    letter.setAttribute("text-anchor", "middle");
+    letter.setAttribute("font-family", "Arial, Helvetica, sans-serif");
+    letter.setAttribute("font-size", "17.5");
+    letter.setAttribute("font-weight", "900");
+    letter.setAttribute("fill", "#ffffff");
+    letter.textContent = "B";
+    svg.appendChild(letter);
+
+    const underline = document.createElementNS(ns, "rect");
+    underline.setAttribute("x", "3");
+    underline.setAttribute("y", "19.3");
+    underline.setAttribute("width", "18");
+    underline.setAttribute("height", "1.7");
+    underline.setAttribute("rx", "0.7");
+    underline.setAttribute("fill", "#badefc");
+    svg.appendChild(underline);
+    return svg;
+  }
+
+  // Steam's recognizable brand symbol, reproduced as an inline SVG for offline use.
+  function createSteamLogoSvg() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "source-logo-svg steam-logo-svg");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", "M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658a3.4 3.4 0 0 1 1.912-.59q.094.001.188.006l2.861-4.142V8.91a4.53 4.53 0 0 1 4.524-4.524c2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911l.004.159a3.39 3.39 0 0 1-3.39 3.396a3.41 3.41 0 0 1-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303a3.02 3.02 0 0 0-3.015-3.015a3.015 3.015 0 1 0 3.015 3.015zm-5.273-.005a2.264 2.264 0 1 1 4.531 0a2.267 2.267 0 0 1-2.266 2.265a2.264 2.264 0 0 1-2.265-2.265z");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function createThumbSvg(isUp) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "recommendation-svg");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", isUp
+      ? "M7 10v12H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h3Zm0 0 5-8c1.7 0 2.8 1.4 2.4 3.1L13.5 10H20a2 2 0 0 1 2 2l-1.5 8a2 2 0 0 1-2 2H7"
+      : "M7 14V2H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3Zm0 0 5 8c1.7 0 2.8-1.4 2.4-3.1L13.5 14H20a2 2 0 0 0 2-2l-1.5-8a2 2 0 0 0-2-2H7");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function appendHeaderLogo(button, source) {
+    button.appendChild(source === "steam" ? createSteamLogoSvg() : createBackloggdLogoSvg());
+  }
+
+  function createSourceLink(source, review) {
+    if (!review) return null;
+    const isSteam = source === "steam";
+    const href = review.reviewUrl || (isSteam ? "" : review.gameUrl) || "";
+    if (!href) return null;
+    const link = makeEl("a", "source-icon-btn source-icon-" + source);
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "Open review on " + (isSteam ? "Steam" : "Backloggd");
+    link.setAttribute("aria-label", link.title);
+    link.appendChild(isSteam ? createSteamLogoSvg() : createBackloggdLogoSvg());
+    return link;
+  }
+
+  function appendSourceLinks(container, item) {
+    const links = makeEl("span", "source-links");
+    const steamLink = createSourceLink("steam", item.steam);
+    const backloggdLink = createSourceLink("backloggd", item.backloggd);
+    if (steamLink) links.appendChild(steamLink);
+    if (backloggdLink) links.appendChild(backloggdLink);
+    (item.backloggdAlternates || []).forEach((review, index) => {
+      const alternate = createSourceLink("backloggd", review);
+      if (alternate) {
+        alternate.title = "Open additional Backloggd review" + (index + 1);
+        alternate.setAttribute("aria-label", alternate.title);
+        links.appendChild(alternate);
+      }
+    });
+    if (links.childNodes.length) container.appendChild(links);
+  }
+
+  function formatNumber(n) {
+    return new Intl.NumberFormat("en-US").format(Math.round(n || 0));
+  }
+
+  function formatHours(h) {
+    if (!h) return "0h";
+    return (h >= 100 ? Math.round(h).toLocaleString("en-US") : h.toFixed(1)) + "h";
+  }
+
+  function formatScore(val, compact) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return compact ? "" : "N/A";
+    if (compact) return Number(val.toFixed(2)).toString();
+    const stars = (val / 2).toFixed(2).replace(/\.?0+$/, "");
+    return val.toFixed(1).replace(/\.0$/, "") + "/10 (" + stars + "★)";
+  }
+
+  function getUnresolvedSteamIds(reviews) {
+    return Array.from(new Set((reviews || [])
+      .filter((r) => r.appId && (!r.titleResolved || window.ReviewParsers.isPlaceholderSteamTitle(r.title)))
+      .map((r) => r.appId || "unknown")));
+  }
+
+  function formatDiffPct(diff) {
+    if (!diff || !diff.hasDiff) return "0%";
+    const val = typeof diff.diffPct === "number"
+      ? diff.diffPct
+      : Math.max(0, 100 - (diff.similarity || 0));
+    if (val <= 0) return "<0.1%";
+    return val < 10
+      ? val.toFixed(1).replace(/\.0$/, "") + "%"
+      : Math.round(val) + "%";
+  }
+
+  function parseScoreTolerance(rawVal) {
+    const num = parseFloat(rawVal);
+    if (!Number.isFinite(num)) return DEFAULT_SETTINGS.scoreTolerance;
+    return Math.max(0, Math.min(2, Number(num.toFixed(2))));
+  }
+
+  function formatRelativeDate(iso, fallback) {
+    if (iso) {
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      }
+    }
+    return fallback || "Unknown date";
+  }
+
+  function setStatus(text, tone) {
+    els.statusPill.textContent = text;
+    els.statusPill.className = "status-pill" + (tone ? " " + tone : "");
+  }
+
+  function showAlert(text, actionLabel, onAction) {
+    els.alertText.textContent = text;
+    clearEl(els.alertActions);
+    if (actionLabel && onAction) {
+      const btn = makeEl("button", "btn btn-sm btn-primary", actionLabel);
+      btn.type = "button";
+      btn.addEventListener("click", onAction);
+      els.alertActions.appendChild(btn);
+    }
+    const dismiss = makeEl("button", "btn btn-sm btn-ghost", "Dismiss");
+    dismiss.type = "button";
+    dismiss.addEventListener("click", () => els.alertBanner.classList.add("hidden"));
+    els.alertActions.appendChild(dismiss);
+    els.alertBanner.classList.remove("hidden");
+  }
+
+  function hideAlert() {
+    els.alertBanner.classList.add("hidden");
+  }
+
+  function buildVoteSnapshot(steamReviews, backloggdReviews, guides) {
+    const steam = {};
+    const backloggd = {};
+    const guideItems = {};
+    (steamReviews || []).forEach((review) => {
+      const id = review.reviewUrl || (review.appId ? "app:" + review.appId : "");
+      if (!id) return;
+      steam[id] = { title: review.title || "Untitled review", helpful: Number(review.helpful) || 0, funny: Number(review.funny) || 0 };
+    });
+    (backloggdReviews || []).forEach((review) => {
+      const id = review.reviewUrl || review.gameUrl || "";
+      if (!id) return;
+      backloggd[id] = { title: review.title || review.rawTitle || "Untitled review", likes: Number(review.likes) || 0 };
+    });
+    (guides || []).forEach((guide) => {
+      if (!guide || !guide.id) return;
+      guideItems[guide.id] = {
+        title: guide.title || "Untitled guide",
+        ratingCount: Number.isFinite(guide.ratingCount) ? guide.ratingCount : null,
+        uniqueVisitors: Number.isFinite(guide.uniqueVisitors) ? guide.uniqueVisitors : null,
+        currentFavorites: Number.isFinite(guide.currentFavorites) ? guide.currentFavorites : null
+      };
+    });
+    return { steam, backloggd, guides: guideItems };
+  }
+
+  function calculateVoteChanges(previous, current, source) {
+    const oldItems = previous && previous[source] ? previous[source] : {};
+    const newItems = current && current[source] ? current[source] : {};
+    const changes = [];
+    Object.keys(newItems).forEach((id) => {
+      const now = newItems[id];
+      const before = oldItems[id];
+      if (!before) return;
+      const change = { id, source, title: now.title, helpful: 0, funny: 0, likes: 0, votes: 0, uniqueVisitors: 0, favorites: 0, total: 0 };
+      if (source === "steam") {
+        change.helpful = now.helpful - before.helpful;
+        change.funny = now.funny - before.funny;
+        change.total = change.helpful + change.funny;
+      } else if (source === "backloggd") {
+        change.likes = now.likes - before.likes;
+        change.total = change.likes;
+      } else {
+        if (Number.isFinite(now.ratingCount) && Number.isFinite(before.ratingCount)) change.votes = now.ratingCount - before.ratingCount;
+        if (Number.isFinite(now.uniqueVisitors) && Number.isFinite(before.uniqueVisitors)) change.uniqueVisitors = now.uniqueVisitors - before.uniqueVisitors;
+        if (Number.isFinite(now.currentFavorites) && Number.isFinite(before.currentFavorites)) change.favorites = now.currentFavorites - before.currentFavorites;
+        change.total = change.votes + change.uniqueVisitors + change.favorites;
+      }
+      if (change.total !== 0 || change.helpful || change.funny || change.likes || change.votes || change.uniqueVisitors || change.favorites) changes.push(change);
+    });
+    return changes;
+  }
+
+  function commitVoteSnapshot(sources, refreshId) {
+    const current = buildVoteSnapshot(state.steamReviews, state.backloggdReviews, state.guides);
+    if (!state.voteSnapshot) state.voteSnapshot = { steam: {}, backloggd: {}, guides: {} };
+    if (!state.voteSnapshot.guides) state.voteSnapshot.guides = {};
+    const previous = state.voteSnapshot;
+    const changes = [];
+    Object.keys(sources).filter((source) => sources[source]).forEach((source) => {
+      changes.push(...calculateVoteChanges(previous, current, source));
+      state.voteSnapshot[source] = current[source];
+    });
+    if (!Object.keys(sources).some((source) => sources[source])) return;
+    const id = refreshId || state.activeRefreshId || String(Date.now());
+    state.voteChanges = state.voteChanges.filter((entry) => !changes.some((change) => change.source === entry.source && change.id === entry.id));
+    state.voteChanges.push(...changes);
+    state.voteChanges.sort((a, b) => b.total - a.total || a.title.localeCompare(b.title));
+
+    let historyEntry = state.voteHistory.find((entry) => entry.id === id);
+    if (!historyEntry) {
+      historyEntry = { id, timestamp: new Date().toISOString(), changes: [] };
+      state.voteHistory.push(historyEntry);
+    }
+    changes.forEach((change) => {
+      const index = historyEntry.changes.findIndex((entry) => entry.source === change.source && entry.id === change.id);
+      if (index >= 0) historyEntry.changes[index] = change;
+      else historyEntry.changes.push(change);
+    });
+    historyEntry.changes.sort((a, b) => b.total - a.total || a.title.localeCompare(b.title));
+    state.voteHistory = state.voteHistory.slice(-5);
+  }
+
+  function renderVoteChanges() {
+    const container = els.voteChangesList;
+    if (!container) return;
+    clearEl(container);
+    const gains = state.voteChanges.filter((change) => change.total > 0).slice(0, 10);
+    if (!gains.length) {
+      container.appendChild(makeEl("p", "empty-inline", "No vote gains recorded since the previous refresh. Refresh again later to compare changes."));
+      return;
+    }
+    gains.forEach((change) => {
+      const row = makeEl("div", "vote-change-row");
+      const left = makeEl("div", "vote-change-title");
+      left.appendChild(makeEl("strong", "", change.title));
+      left.appendChild(makeEl("span", "muted", change.source === "steam" ? "Steam review" : change.source === "backloggd" ? "Backloggd review" : "Steam guide"));
+      const metrics = makeEl("div", "vote-change-metrics");
+      const signed = (value) => (value > 0 ? "+" : "") + formatNumber(value);
+      if (change.source === "steam") {
+        if (change.helpful) metrics.appendChild(makeEl("span", "vote-change-metric", "👍 " + signed(change.helpful)));
+        if (change.funny) metrics.appendChild(makeEl("span", "vote-change-metric", "😂 " + signed(change.funny)));
+      } else if (change.source === "backloggd") {
+        if (change.likes) metrics.appendChild(makeEl("span", "vote-change-metric", "♥ " + signed(change.likes)));
+      } else {
+        if (change.votes) metrics.appendChild(makeEl("span", "vote-change-metric", "🗳 Votes " + signed(change.votes)));
+        if (change.uniqueVisitors) metrics.appendChild(makeEl("span", "vote-change-metric", "👁 Visitors " + signed(change.uniqueVisitors)));
+        if (change.favorites) metrics.appendChild(makeEl("span", "vote-change-metric", "★ Favorites " + signed(change.favorites)));
+      }
+      metrics.appendChild(makeEl("strong", "vote-change-total", "+" + formatNumber(change.total)));
+      row.appendChild(left);
+      row.appendChild(metrics);
+      container.appendChild(row);
+    });
+  }
+
+  function formatHistoryDate(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Unknown date";
+    return date.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function renderVoteHistory() {
+    const container = els.voteHistoryList;
+    if (!container) return;
+    clearEl(container);
+    const history = state.voteHistory.slice().reverse();
+    if (!history.length) {
+      container.appendChild(makeEl("p", "empty-inline", "Your last five refreshes will appear here as vote changes are recorded."));
+      return;
+    }
+    history.forEach((entry) => {
+      const section = makeEl("div", "history-entry");
+      const head = makeEl("div", "history-entry-head");
+      head.appendChild(makeEl("strong", "", formatHistoryDate(entry.timestamp)));
+      const changes = Array.isArray(entry.changes) ? entry.changes.filter((change) => change.total > 0) : [];
+      head.appendChild(makeEl("span", "muted", changes.length + " gains"));
+      section.appendChild(head);
+      if (!changes.length) {
+        section.appendChild(makeEl("p", "empty-inline", "No vote increases recorded during this refresh."));
+      } else {
+        const list = makeEl("div", "history-entry-changes");
+        changes.slice(0, 5).forEach((change) => {
+          const line = makeEl("div", "history-change-line");
+          const label = change.source === "guides" ? "Guide" : change.source === "backloggd" ? "Backloggd" : "Steam";
+          line.appendChild(makeEl("span", "history-change-name", label + " · " + change.title));
+          const delta = [];
+          if (change.helpful) delta.push("👍 " + (change.helpful > 0 ? "+" : "") + change.helpful);
+          if (change.funny) delta.push("😂 " + (change.funny > 0 ? "+" : "") + change.funny);
+          if (change.likes) delta.push("♥ " + (change.likes > 0 ? "+" : "") + change.likes);
+          if (change.votes) delta.push("🗳 Votes " + (change.votes > 0 ? "+" : "") + change.votes);
+          if (change.uniqueVisitors) delta.push("👁 Visitors " + (change.uniqueVisitors > 0 ? "+" : "") + change.uniqueVisitors);
+          if (change.favorites) delta.push("★ Favorites " + (change.favorites > 0 ? "+" : "") + change.favorites);
+          line.appendChild(makeEl("span", "history-change-delta", delta.join("  ")));
+          list.appendChild(line);
+        });
+        if (changes.length > 5) list.appendChild(makeEl("span", "muted", "+" + (changes.length - 5) + " more gains"));
+        section.appendChild(list);
+      }
+      container.appendChild(section);
+    });
+  }
+
+  function renderGuides() {
+    const container = els.guidesList;
+    if (!container) return;
+    clearEl(container);
+    if (!state.guides.length) {
+      container.appendChild(makeEl("p", "empty-inline", "No Steam guides loaded yet. Click Refresh to sync your guides."));
+      return;
+    }
+    state.guides.forEach((guide) => {
+      const card = makeEl("article", "guide-card");
+      const top = makeEl("div", "guide-card-top");
+      const titleLink = makeEl("a", "guide-card-title", guide.title || "Untitled guide");
+      titleLink.href = guide.url;
+      titleLink.target = "_blank";
+      titleLink.rel = "noopener noreferrer";
+      top.appendChild(titleLink);
+      if (guide.game) top.appendChild(makeEl("span", "muted", guide.game));
+      card.appendChild(top);
+      if (guide.statsStatus === "temporarily-unavailable") {
+        const missing = Array.isArray(guide.statsErrors) && guide.statsErrors.length ? guide.statsErrors.join(". ") : "One or more public figures were not found on the rendered guide page.";
+        card.appendChild(makeEl("p", "guide-sync-warning", missing + " Last saved figures are retained where available."));
+      }
+      if (guide.readerDiagnostics) {
+        const diagnosticDetails = makeEl("details", "guide-reader-diagnostics");
+        diagnosticDetails.appendChild(makeEl("summary", "", "Reader diagnostics"));
+        const diagnosticText = makeEl("pre", "guide-reader-diagnostics-data", JSON.stringify(guide.readerDiagnostics, null, 2));
+        diagnosticDetails.appendChild(diagnosticText);
+        card.appendChild(diagnosticDetails);
+      }
+      const metrics = makeEl("div", "guide-metrics");
+      const metric = (label, value, note) => {
+        const item = makeEl("div", "guide-metric");
+        item.appendChild(makeEl("span", "guide-metric-label", label));
+        item.appendChild(makeEl("strong", "guide-metric-value", value === null || value === undefined ? "Not exposed" : formatNumber(value)));
+        if (note) item.appendChild(makeEl("span", "guide-metric-note", note));
+        metrics.appendChild(item);
+      };
+      metric("Votes", guide.ratingCount, "Ratings submitted");
+      metric("Unique visitors", guide.uniqueVisitors, "Public visitor count");
+      metric("Current favorites", guide.currentFavorites, "Public favorite count");
+      card.appendChild(metrics);
+      if (guide.lastCheckedAt) {
+        const checked = new Date(guide.lastCheckedAt);
+        if (!Number.isNaN(checked.getTime())) card.appendChild(makeEl("p", "guide-visitors", "Last checked " + checked.toLocaleString()));
+      }
+      container.appendChild(card);
+    });
+  }
+
+  async function fetchSteamGuides() {
+    const profileUrl = "https://steamcommunity.com/id/Torllay/myworkshopfiles/?section=guides";
+    setStatus("Discovering Steam guides...", "syncing");
+    const guideMap = new Map();
+    let expectedTotal = null;
+
+    const addGuidesFromPage = (html) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const bodyText = (doc.body?.textContent || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ");
+      const rangeMatch = bodyText.match(/Showing\s+([\d,]+)\s*-\s*([\d,]+)\s+of\s+([\d,]+)\s+entries/i);
+      if (rangeMatch) {
+        const first = Number(rangeMatch[1].replace(/,/g, ""));
+        const last = Number(rangeMatch[2].replace(/,/g, ""));
+        expectedTotal = Number(rangeMatch[3].replace(/,/g, ""));
+      }
+
+      const addGuide = (id, title, url) => {
+        if (!id || !/^\d+$/.test(String(id))) return;
+        if (!guideMap.has(String(id))) {
+          guideMap.set(String(id), {
+            id: String(id),
+            title: (title || "").trim() || "Steam guide " + id,
+            url: url || "https://steamcommunity.com/sharedfiles/filedetails/?id=" + id
+          });
+        }
+      };
+
+      doc.querySelectorAll('a[href*="/sharedfiles/filedetails/"]').forEach((anchor) => {
+        const href = anchor.getAttribute("href") || "";
+        const idMatch = href.match(/[?&]id=(\d+)/);
+        if (!idMatch) return;
+        const id = idMatch[1];
+        const card = anchor.closest(".workshopItem, .workshopItemTitle, .workshopItemDetails, .workshopItemPreviewHolder, .workshopItemDescription") || anchor.parentElement;
+        const titleNode = card?.querySelector(".workshopItemTitle, .workshopItemTitle a") || (anchor.matches(".workshopItemTitle") ? anchor : null);
+        const imageAlt = anchor.querySelector("img")?.getAttribute("alt") || "";
+        const anchorTitle = anchor.getAttribute("title") || "";
+        const anchorText = (anchor.textContent || "").trim();
+        const title = (titleNode?.textContent || anchorTitle || imageAlt || anchorText).trim();
+        addGuide(id, title, "https://steamcommunity.com/sharedfiles/filedetails/?id=" + id);
+      });
+
+      // Steam occasionally exposes the published file ID on the card rather than
+      // on its title link. Read those IDs too, while keeping the title/link from
+      // the same card whenever possible.
+      doc.querySelectorAll("[data-publishedfileid], [data-published-file-id]").forEach((node) => {
+        const id = node.getAttribute("data-publishedfileid") || node.getAttribute("data-published-file-id");
+        const card = node.closest(".workshopItem, .workshopItemPreviewHolder") || node;
+        const link = card.querySelector('a[href*="/sharedfiles/filedetails/"]');
+        const titleNode = card.querySelector(".workshopItemTitle, .workshopItemTitle a, a");
+        addGuide(id, titleNode?.textContent || "", link?.href || "");
+      });
+      return { found: guideMap.size, expectedTotal };
+    };
+
+    let listingAvailable = false;
+    try {
+      const listingResponse = await fetch(profileUrl, { credentials: "include" });
+      if (!listingResponse.ok) throw new Error("Steam guide listing returned HTTP " + listingResponse.status);
+      addGuidesFromPage(await listingResponse.text());
+      listingAvailable = true;
+    } catch (listingError) {
+      // If Steam temporarily blocks the profile listing, still revisit every
+      // guide already saved locally instead of losing the refresh entirely.
+      (state.guides || []).forEach((guide) => {
+        if (guide && guide.id) guideMap.set(String(guide.id), {
+          id: String(guide.id),
+          title: guide.title || "Steam guide " + guide.id,
+          url: guide.url || "https://steamcommunity.com/sharedfiles/filedetails/?id=" + guide.id
+        });
+      });
+    }
+
+    // Follow every profile-list page needed to collect the complete guide set.
+    // The old fixed 9-item assumption could silently miss guides if Steam's
+    // page-size preference changed or the listing markup changed slightly.
+    const maxListingPages = 100;
+    for (let page = 2; listingAvailable && page <= maxListingPages; page += 1) {
+      if (expectedTotal !== null && guideMap.size >= expectedTotal) break;
+      await sleep(250);
+      const pageResponse = await fetch(profileUrl + "&p=" + page, { credentials: "include" });
+      if (!pageResponse.ok) {
+        if (expectedTotal !== null && guideMap.size < expectedTotal) {
+          throw new Error("Steam guide listing stopped at page " + page + ". Found " + guideMap.size + " of " + expectedTotal + " guides.");
+        }
+        break;
+      }
+      const beforeCount = guideMap.size;
+      const result = addGuidesFromPage(await pageResponse.text());
+      if (guideMap.size === beforeCount) {
+        if (expectedTotal !== null && guideMap.size < expectedTotal) {
+          throw new Error("Steam only returned " + guideMap.size + " of " + expectedTotal + " published guides.");
+        }
+        break;
+      }
+      if (result.expectedTotal !== null && guideMap.size >= result.expectedTotal) break;
+    }
+
+    (state.manualGuides || []).forEach((guide) => {
+      if (guide && guide.id && !guideMap.has(String(guide.id))) {
+        guideMap.set(String(guide.id), {
+          id: String(guide.id),
+          title: guide.title || "Steam guide " + guide.id,
+          url: "https://steamcommunity.com/sharedfiles/filedetails/?id=" + guide.id
+        });
+      }
+    });
+
+    const listed = Array.from(guideMap.values());
+    if (!listed.length) throw new Error("No guides could be found. Check the Steam profile listing or add a guide URL manually.");
+    if (expectedTotal !== null && listed.length < expectedTotal) {
+      throw new Error("Only found " + listed.length + " of " + expectedTotal + " published guides. Existing guide data was kept.");
+    }
+
+    const previousById = new Map((state.guides || []).map((guide) => [String(guide.id), guide]));
+    const requestId = "steam-guides-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    const pageResults = await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        browser.runtime.onMessage.removeListener(listener);
+        callback(value);
+      };
+      const listener = (message) => {
+        if (!message || message.requestId !== requestId) return;
+        if (message.type === "STEAM_GUIDE_SCAN_PROGRESS") {
+          setStatus("Reading Steam guide " + message.current + " of " + message.total + "...", "syncing");
+        } else if (message.type === "STEAM_GUIDE_SCAN_COMPLETE") {
+          finish(resolve, Array.isArray(message.results) ? message.results : []);
+        } else if (message.type === "STEAM_GUIDE_SCAN_ERROR") {
+          finish(reject, new Error(message.error || "Steam guide page scan failed."));
+        }
+      };
+      browser.runtime.onMessage.addListener(listener);
+      const timeout = setTimeout(() => finish(reject, new Error("Timed out while reading Steam guide pages. Your previously saved guide figures have been kept.")), Math.max(120000, listed.length * 45000));
+      browser.runtime.sendMessage({
+        type: "START_STEAM_GUIDE_SCAN",
+        requestId,
+        guides: listed.map((guide) => ({ id: guide.id, title: guide.title, url: guide.url }))
+      }).then((response) => {
+        if (!response || !response.ok) finish(reject, new Error(response && response.error ? response.error : "Firefox could not start the Steam guide scan."));
+      }).catch((error) => finish(reject, error));
+    });
+
+    const results = listed.map((guide) => {
+      const previous = previousById.get(guide.id) || {};
+      const page = pageResults.find((item) => String(item.id) === guide.id) || {};
+      const ratingCount = Number.isFinite(page.ratingCount) ? page.ratingCount : null;
+      const uniqueVisitors = Number.isFinite(page.uniqueVisitors) ? page.uniqueVisitors : null;
+      const currentFavorites = Number.isFinite(page.currentFavorites) ? page.currentFavorites : null;
+      const statsComplete = ratingCount !== null && uniqueVisitors !== null && currentFavorites !== null;
+      return {
+        id: guide.id,
+        title: page.title || guide.title,
+        url: guide.url,
+        game: page.game || "",
+        ratingCount: ratingCount !== null ? ratingCount : (previous.ratingCount ?? null),
+        uniqueVisitors: uniqueVisitors !== null ? uniqueVisitors : (previous.uniqueVisitors ?? null),
+        currentFavorites: currentFavorites !== null ? currentFavorites : (previous.currentFavorites ?? null),
+        statsStatus: statsComplete ? "loaded" : "temporarily-unavailable",
+        statsErrors: page.errors || [],
+        readerDiagnostics: page.diagnostics || null,
+        lastCheckedAt: page.checkedAt || null,
+        previewUrl: page.previewUrl || previous.previewUrl || ""
+      };
+    });
+    return results;
+  }
+
+  async function saveToStorage() {
+    await browser.storage.local.set({
+      rpSettings: state.settings,
+      rpSteamReviews: state.steamReviews,
+      rpBackloggdReviews: state.backloggdReviews,
+      rpAppNameCache: state.appNameCache,
+      rpLastUpdated: state.lastUpdated,
+      rpDiagnostics: state.diagnostics,
+      rpVoteSnapshot: state.voteSnapshot,
+      rpVoteChanges: state.voteChanges,
+      rpVoteHistory: state.voteHistory,
+      rpGuides: state.guides,
+      rpManualGuides: state.manualGuides
+    });
+  }
+
+  async function loadFromStorage() {
+    const data = await browser.storage.local.get([
+      "rpSettings",
+      "rpSteamReviews",
+      "rpBackloggdReviews",
+      "rpAppNameCache",
+      "rpLastUpdated",
+      "rpDiagnostics",
+      "rpVoteSnapshot",
+      "rpVoteChanges",
+      "rpVoteHistory",
+      "rpGuides",
+      "rpManualGuides"
+    ]);
+    state.settings = Object.assign({}, DEFAULT_SETTINGS, data.rpSettings || {});
+    // v1.0.19 changes the default alert boundary from a quarter-star to half a star.
+    // Migrate the previous untouched default so existing installs get the new behavior too.
+    if (data.rpSettings && Number(data.rpSettings.scoreTolerance) === 0.5) {
+      state.settings.scoreTolerance = 1.0;
+      await browser.storage.local.set({ rpSettings: state.settings });
+    }
+    const rawSteam = Array.isArray(data.rpSteamReviews) ? data.rpSteamReviews : [];
+    state.backloggdReviews = Array.isArray(data.rpBackloggdReviews) ? data.rpBackloggdReviews : [];
+    state.appNameCache = data.rpAppNameCache || {};
+    for (const id of Object.keys(state.appNameCache)) {
+      if (window.ReviewParsers.isPlaceholderSteamTitle(state.appNameCache[id])) delete state.appNameCache[id];
+    }
+    state.lastUpdated = data.rpLastUpdated || null;
+    state.diagnostics = data.rpDiagnostics || null;
+    state.voteSnapshot = data.rpVoteSnapshot || null;
+    state.voteChanges = Array.isArray(data.rpVoteChanges) ? data.rpVoteChanges : [];
+    state.voteHistory = Array.isArray(data.rpVoteHistory) ? data.rpVoteHistory.slice(-5) : [];
+    state.guides = Array.isArray(data.rpGuides) ? data.rpGuides : [];
+    state.manualGuides = Array.isArray(data.rpManualGuides) ? data.rpManualGuides : [];
+
+    // Heal any placeholder Steam titles immediately on upgrade/launch and persist back
+    state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(rawSteam, state.appNameCache);
+    const healed = state.steamReviews.some((r, idx) => r !== rawSteam[idx]);
+    if (healed) {
+      await browser.storage.local.set({ rpSteamReviews: state.steamReviews });
+    }
+    if (!state.voteSnapshot) state.voteSnapshot = buildVoteSnapshot(state.steamReviews, state.backloggdReviews, state.guides);
+    if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
+    syncSettingsForm();
+  }
+
+  function syncSettingsForm() {
+    els.steamUrlInput.value = state.settings.steamUrl;
+    els.backloggdUrlInput.value = state.settings.backloggdUrl;
+    els.maxPagesInput.value = String(state.settings.maxPages);
+    els.autoRefreshToggle.checked = Boolean(state.settings.autoRefreshOnLaunch);
+    els.ignoreScoreDiffToggle.checked = Boolean(state.settings.ignoreTrailingScore);
+    els.ignoreBareScoreDiffToggle.checked = Boolean(state.settings.ignoreBareTrailingScore);
+    els.strictDiffToggle.checked = Boolean(state.settings.strictDiff);
+    els.scoreToleranceInput.value = String(parseScoreTolerance(state.settings.scoreTolerance));
+  }
+
+  function rebuildMerged() {
+    // Normalize any cached Backloggd review URLs to strip trailing /likes, /comments, etc.
+    const bgUser = window.ReviewParsers.extractBackloggdUsername(state.settings.backloggdUrl);
+    for (const bg of state.backloggdReviews) {
+      if (bg && bg.reviewUrl) {
+        bg.reviewUrl = window.ReviewParsers.canonicalizeBackloggdReviewUrl(bg.reviewUrl, bgUser);
+      }
+    }
+
+    state.merged = window.ReviewParsers.matchAndMergeReviews(
+      state.steamReviews,
+      state.backloggdReviews,
+      {
+        strict: state.settings.strictDiff,
+        ignoreTrailingScore: state.settings.ignoreTrailingScore,
+        ignoreBareTrailingScore: state.settings.ignoreBareTrailingScore,
+        scoreTolerance: parseScoreTolerance(state.settings.scoreTolerance)
+      }
+    );
+  }
+
+  function renderAll() {
+    rebuildMerged();
+    renderStats();
+    renderHighlights();
+    renderVoteChanges();
+    renderVoteHistory();
+    renderGuides();
+    renderReviewsList();
+    renderFooterMeta();
+  }
+
+  function renderFooterMeta() {
+    if (state.lastUpdated) {
+      const d = new Date(state.lastUpdated);
+      els.lastUpdated.textContent = "Updated " + d.toLocaleString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    } else {
+      els.lastUpdated.textContent = "No snapshot saved yet";
+    }
+
+    if (state.diagnostics || state.steamReviews.length > 0 || state.backloggdReviews.length > 0) {
+      const dg = state.diagnostics || {
+        steamCount: state.steamReviews.length,
+        steamPages: 0,
+        steamBoxes: 0,
+        bgCount: state.backloggdReviews.length,
+        bgPages: 0,
+        bgMode: "cached"
+      };
+      const unresolvedIds = Array.from(new Set(
+        state.steamReviews
+          .filter((r) => !r.titleResolved || window.ReviewParsers.isPlaceholderSteamTitle(r.title))
+          .map((r) => r.appId || "unknown")
+      ));
+      const bodyMatchedCount = state.merged.filter((m) => m.matchMethod === "body-fallback").length;
+      const parts = [
+        "Steam: " + dg.steamCount + " reviews (" + dg.steamPages + " pages, " + dg.steamBoxes + " page-1 boxes)",
+        "Backloggd: " + dg.bgCount + " reviews (" + dg.bgPages + " pages, mode: " + dg.bgMode + ")"
+      ];
+      if (bodyMatchedCount > 0) {
+        parts.push("Text-matched: " + bodyMatchedCount);
+      }
+      if (unresolvedIds.length > 0) {
+        const preview = unresolvedIds.slice(0, 8).join(", ") + (unresolvedIds.length > 8 ? ", ..." : "");
+        parts.push("Unresolved Steam titles: " + unresolvedIds.length + " (" + preview + ")");
+      }
+      els.diagnosticsText.textContent = parts.join(" | ");
+    }
+  }
+
+  function renderStats() {
+    const steam = state.steamReviews;
+    const bg = state.backloggdReviews;
+    const total = state.merged.length;
+    const totalHelpful = steam.reduce((s, r) => s + (r.helpful || 0), 0);
+    const totalFunny = steam.reduce((s, r) => s + (r.funny || 0), 0);
+    const totalBgLikes = bg.reduce((s, r) => s + (r.likes || 0), 0);
+    const recCount = steam.filter((r) => r.recommended).length;
+    const notRecCount = steam.length - recCount;
+    const recPct = steam.length > 0 ? Math.round((recCount / steam.length) * 100) : 0;
+    const totalHours = steam.reduce((s, r) => s + (r.hours || 0), 0);
+    const avgHours = steam.length > 0 ? totalHours / steam.length : 0;
+
+    const scored = state.merged.filter((r) => r.scoreOutOfTen !== null);
+    const avgScore = scored.length > 0
+      ? scored.reduce((s, r) => s + r.scoreOutOfTen, 0) / scored.length
+      : null;
+
+    els.statTotal.textContent = formatNumber(total);
+    els.statTotalMeta.textContent = steam.length + " Steam, " + bg.length + " Backloggd";
+
+    els.statHelpful.textContent = formatNumber(totalHelpful);
+    const avgHelpful = steam.length > 0 ? totalHelpful / steam.length : 0;
+    const avgBgLikes = bg.length > 0 ? totalBgLikes / bg.length : 0;
+    const avgFunny = steam.length > 0 ? totalFunny / steam.length : 0;
+    els.statHelpfulMeta.textContent = "Steam 👍 avg " + avgHelpful.toFixed(1) +
+      " · Backloggd 👍 " + formatNumber(totalBgLikes) + ", avg " + avgBgLikes.toFixed(1);
+
+    els.statFunny.textContent = formatNumber(totalFunny);
+    els.statBgLikesMeta.textContent = "Steam 😂 avg " + avgFunny.toFixed(1) + " per review";
+
+    els.statRecRatio.textContent = recPct + "%";
+    els.ratioFill.style.width = recPct + "%";
+    els.statRecMeta.textContent = recCount + " rec, " + notRecCount + " not rec";
+
+    els.statAvgScore.textContent = avgScore !== null ? avgScore.toFixed(2) + "/10" : "N/A";
+    els.statScoreMeta.textContent = scored.length > 0
+      ? "From " + scored.length + " scored reviews"
+      : "No scores found yet";
+
+    els.statHours.textContent = formatNumber(totalHours) + "h";
+    els.statHoursMeta.textContent = avgHours.toFixed(1) + "h avg per Steam review";
+  }
+
+  function renderCompactCard(container, items, mode) {
+    clearEl(container);
+    if (items.length === 0) {
+      container.appendChild(makeEl("p", "empty-inline", "No reviews available yet."));
+      return;
+    }
+
+    for (const item of items) {
+      const row = makeEl("div", "compact-item");
+      const left = makeEl("div", "compact-left");
+      const titleLine = makeEl("div", "compact-title-line");
+      titleLine.appendChild(makeEl("span", "compact-link", item.title));
+      appendSourceLinks(titleLine, item);
+      left.appendChild(titleLine);
+
+      const detailParts = [];
+      if (mode === "latest") {
+        detailParts.push(formatRelativeDate(item.sortDate, item.steam && item.steam.postedLabel));
+        if (item.scoreOutOfTen !== null && item.scoreOutOfTen !== undefined) detailParts.push(formatScore(item.scoreOutOfTen, true) + "/10");
+      } else if (item.steam) {
+        detailParts.push(formatHours(item.hours));
+      }
+      left.appendChild(makeEl("span", "compact-sub", detailParts.join(" · ")));
+
+      const right = makeEl("div", "compact-votes");
+      const addVote = (emoji, count, label, cls) => {
+        const metric = makeEl("div", "compact-vote " + cls);
+        metric.title = label;
+        metric.appendChild(makeEl("span", "compact-vote-icon", emoji));
+        metric.appendChild(makeEl("strong", "compact-vote-count", formatNumber(count)));
+        right.appendChild(metric);
+      };
+      if (item.steam) {
+        addVote("👍", item.helpful, "Steam helpful votes", "vote-steam-helpful");
+        addVote("😂", item.funny, "Steam funny votes", "vote-steam-funny");
+      }
+      if (item.backloggd) addVote("👍", item.bgLikes, "Backloggd likes", "vote-backloggd");
+
+      if (item.status === "diff") {
+        const diffBtn = makeEl("button", "badge badge-diff compact-diff", "Diff " + formatDiffPct(item.diff));
+        diffBtn.type = "button";
+        diffBtn.title = item.diff ? item.diff.similarity + "% similar, " + item.diff.removedWords + " removed and " + item.diff.addedWords + " added words" : "Review text differs";
+        diffBtn.addEventListener("click", () => openDiffModal(item));
+        right.appendChild(diffBtn);
+      }
+      row.appendChild(left);
+      row.appendChild(right);
+      container.appendChild(row);
+    }
+  }
+
+  function renderHighlights() {
+    const steamItems = state.merged.filter((r) => Boolean(r.steam));
+    const topHelpful = steamItems.slice().sort((a, b) => b.helpful - a.helpful).slice(0, 5);
+    const latest = state.merged.slice().sort((a, b) => (b.sortDate || "").localeCompare(a.sortDate || "")).slice(0, 5);
+
+    renderCompactCard(els.topHelpfulList, topHelpful, "helpful");
+    renderCompactCard(els.latestList, latest, "latest");
+  }
+
+  function getFilteredSorted() {
+    const qRaw = state.search.trim().toLowerCase();
+    const qNorm = qRaw ? window.ReviewParsers.normalizeTitleKey(state.search) : "";
+    const filtered = state.merged.filter((item) => {
+      if (state.filter === "recommended" && item.recommended !== true) return false;
+      if (state.filter === "not-recommended" && item.recommended !== false) return false;
+      if (state.filter === "diff" && item.status !== "diff") return false;
+      if (state.filter === "match" && item.status !== "match") return false;
+      if (state.filter === "steam-only" && item.status !== "steam-only") return false;
+      if (state.filter === "backloggd-only" && item.status !== "backloggd-only") return false;
+      if (state.filter === "inline-vote" && !item.hasInlineVote) return false;
+      if (state.filter === "edition" && (!item.editionInfo || (!item.editionInfo.backloggdEdition && !item.editionInfo.steamEdition))) return false;
+
+      if (qRaw) {
+        const inTitleNorm = Boolean(qNorm) && item.searchNorm.includes(qNorm);
+        if (!item.searchRaw.includes(qRaw) && !inTitleNorm) return false;
+      }
+      return true;
+    });
+
+    const sorters = {
+      helpful: (a, b) => a.helpful - b.helpful,
+      funny: (a, b) => a.funny - b.funny,
+      bgLikes: (a, b) => a.bgLikes - b.bgLikes,
+      newest: (a, b) => (a.sortDate || "").localeCompare(b.sortDate || ""),
+      hours: (a, b) => a.hours - b.hours,
+      title: (a, b) => a.title.localeCompare(b.title),
+      steamScore: (a, b) => (a.steamScoreOutOfTen ?? -1) - (b.steamScoreOutOfTen ?? -1),
+      bgScore: (a, b) => (a.backloggdScoreOutOfTen ?? -1) - (b.backloggdScoreOutOfTen ?? -1),
+      bgStars: (a, b) => (a.backloggdStars ?? -1) - (b.backloggdStars ?? -1),
+      recommendation: (a, b) => Number(a.recommended === true) - Number(b.recommended === true),
+      scoreMatch: (a, b) => Number(a.scoreMismatch === false && a.scoreDelta !== null) - Number(b.scoreMismatch === false && b.scoreDelta !== null),
+      text: (a, b) => String(a.status || "").localeCompare(String(b.status || "")),
+      diffPct: (a, b) => {
+        const da = a.diff && a.diff.hasDiff ? (typeof a.diff.diffPct === "number" ? a.diff.diffPct : 0.01) : -1;
+        const db = b.diff && b.diff.hasDiff ? (typeof b.diff.diffPct === "number" ? b.diff.diffPct : 0.01) : -1;
+        return da - db;
+      }
+    };
+    const sorter = sorters[state.sort] || sorters.helpful;
+    const direction = state.sortDirection === "asc" ? 1 : -1;
+    filtered.sort((a, b) => direction * sorter(a, b) || a.title.localeCompare(b.title));
+
+    return filtered;
+  }
+
+  function renderReviewsList() {
+    const items = getFilteredSorted();
+    els.visibleCount.textContent = items.length + " review" + (items.length === 1 ? "" : "s") + " shown";
+    clearEl(els.reviewsList);
+
+    if (items.length === 0) {
+      const empty = makeEl("div", "empty-state");
+      empty.appendChild(makeEl("h3", "", state.merged.length === 0 ? "No reviews loaded yet" : "No matching reviews"));
+      empty.appendChild(makeEl("p", "", state.merged.length === 0
+        ? "Press Refresh above to pull your Steam and Backloggd reviews directly from Firefox."
+        : "Try clearing the search box or switching the filter pill."));
+      els.reviewsList.appendChild(empty);
+      return;
+    }
+
+    const columns = [
+      ["Game", "game", "title"], ["Rec", "rec", "recommendation"],
+      ["/10", "steam-score", "steamScore", "steam"], ["/10", "bg-score", "bgScore", "backloggd"],
+      ["★", "bg-stars", "bgStars", "backloggd"], ["Score", "score-match", "scoreMatch"],
+      ["Text", "text-match", "text"], ["👍", "steam-helpful", "helpful", "steam"],
+      ["😂", "steam-funny", "funny", "steam"], ["👍", "bg-likes", "bgLikes", "backloggd"]
+    ];
+    const header = makeEl("div", "review-table-header");
+    header.setAttribute("role", "row");
+    for (const [label, key, sortKey, source] of columns) {
+      const cell = makeEl("div", "review-cell review-head-cell col-" + key);
+      cell.setAttribute("role", "columnheader");
+      const button = makeEl("button", "table-sort-button");
+      button.type = "button";
+      button.dataset.sort = sortKey;
+      button.title = "Sort by " + (sortKey === "title" ? "game name" : sortKey);
+      if (source) appendHeaderLogo(button, source);
+      if (label) button.appendChild(makeEl("span", "table-sort-label", label));
+      if (state.sort === sortKey) button.appendChild(makeEl("span", "sort-indicator", state.sortDirection === "asc" ? "↑" : "↓"));
+      cell.appendChild(button);
+      header.appendChild(cell);
+    }
+    els.reviewsList.appendChild(header);
+
+    const valueCell = (key, value, title) => {
+      const cell = makeEl("div", "review-cell col-" + key, value === null || value === undefined || value === "" ? "·" : value);
+      cell.title = title || "";
+      cell.setAttribute("role", "cell");
+      return cell;
+    };
+
+    for (const item of items) {
+      const row = makeEl("div", "review-row");
+      row.setAttribute("role", "row");
+
+      const main = makeEl("div", "review-main review-cell col-game");
+      main.setAttribute("role", "cell");
+      if (item.coverUrl) {
+        const img = makeEl("img", "cover-thumb");
+        img.src = item.coverUrl;
+        img.alt = "";
+        img.loading = "lazy";
+        main.appendChild(img);
+      }
+      const titleCol = makeEl("div", "review-title-col");
+      const titleText = makeEl("span", "review-title-link", item.title);
+      titleCol.appendChild(titleText);
+      appendSourceLinks(titleCol, item);
+      const metaLine = makeEl("div", "review-meta-line", formatRelativeDate(item.sortDate, item.steam && item.steam.postedLabel));
+      if (item.steam) metaLine.appendChild(makeEl("span", "", formatHours(item.hours)));
+      if (item.editionInfo && (item.editionInfo.backloggdEdition || item.editionInfo.steamEdition)) {
+        const ed = item.editionInfo;
+        const label = ed.status === "mismatch" ? "Edition diff" : (ed.backloggdEdition || ed.steamEdition);
+        const badge = makeEl("span", "badge badge-edition", label);
+        badge.title = "Steam edition: " + (ed.steamEdition || "none") + " · Backloggd edition: " + (ed.backloggdEdition || "none");
+        metaLine.appendChild(badge);
+      }
+      if (item.matchMethod === "body-fallback") {
+        const badge = makeEl("span", "badge badge-vote", "Text match");
+        badge.title = "Paired by matching review text" + (item.bodyMatchScore !== null ? " (" + item.bodyMatchScore + "% body match)" : "");
+        metaLine.appendChild(badge);
+      }
+      titleCol.appendChild(metaLine);
+      main.appendChild(titleCol);
+      row.appendChild(main);
+
+      const recCell = makeEl("div", "review-cell col-rec");
+      recCell.title = item.steam ? (item.recommended ? "Recommended on Steam" : "Not recommended on Steam") : "No Steam review";
+      recCell.setAttribute("role", "cell");
+      if (item.steam) {
+        const recIcon = makeEl("span", "recommendation-icon " + (item.recommended ? "is-recommended" : "is-not-recommended"));
+        recIcon.title = item.recommended ? "Recommended on Steam" : "Not recommended on Steam";
+        recIcon.appendChild(createThumbSvg(Boolean(item.recommended)));
+        recCell.appendChild(recIcon);
+      }
+      row.appendChild(recCell);
+
+      const steamScore = item.steamScoreOutOfTen;
+      const steamScoreCell = valueCell("steam-score", steamScore !== null && steamScore !== undefined ? formatScore(steamScore, true) : "·", steamScore !== null && steamScore !== undefined ? "Last explicit score written in the Steam review text, out of 10" : "No explicit Steam score found");
+      if (item.scoreMismatch) steamScoreCell.classList.add("score-alert");
+      row.appendChild(steamScoreCell);
+
+      const bgScore = item.backloggdScoreOutOfTen;
+      const bgComparisonScore = item.backloggdComparisonScoreOutOfTen;
+      const bgScoreCell = valueCell("bg-score", bgScore !== null && bgScore !== undefined ? formatScore(bgScore, true) : (bgComparisonScore !== null && bgComparisonScore !== undefined ? formatScore(bgComparisonScore, true) : "·"), bgScore !== null && bgScore !== undefined ? "Last explicit score written in the Backloggd review text, out of 10" : (bgComparisonScore !== null && bgComparisonScore !== undefined ? "Backloggd star rating converted to /10 for score comparison" : "No Backloggd score or star rating found"));
+      if (item.scoreMismatch) bgScoreCell.classList.add("score-alert");
+      row.appendChild(bgScoreCell);
+
+      const stars = item.backloggdStars;
+      row.appendChild(valueCell("bg-stars", stars !== null && stars !== undefined ? stars.toFixed(1).replace(/\.0$/, "") + "★" : "·", stars !== null && stars !== undefined ? "Backloggd star rating, " + stars.toFixed(1) + " out of 5. This is separate from the exact score written in the review." : "No Backloggd star rating"));
+
+      let scoreLabel = "·";
+      let scoreTitle = "A Steam score and either a written Backloggd score or Backloggd star rating are required for comparison.";
+      if (item.scoreDelta !== null && item.scoreDelta !== undefined) {
+        scoreLabel = item.scoreMismatch ? "≠" : "✓";
+        scoreTitle = "Steam " + formatScore(steamScore, true) + "/10 vs Backloggd " + formatScore(bgComparisonScore, true) + "/10" + (bgScore === null ? " (converted from Backloggd stars)" : " (written in review)") + ", difference " + formatScore(item.scoreDelta, true) + ", alert threshold " + formatScore(parseScoreTolerance(state.settings.scoreTolerance), true) + "/10";
+      }
+      row.appendChild(valueCell("score-match", scoreLabel, scoreTitle));
+
+      const textCell = makeEl("div", "review-cell col-text-match");
+      textCell.setAttribute("role", "cell");
+      if (item.status === "diff") {
+        const btn = makeEl("button", "badge badge-diff", "Diff " + formatDiffPct(item.diff));
+        btn.type = "button";
+        btn.title = item.diff ? item.diff.similarity + "% similar, " + item.diff.removedWords + " removed and " + item.diff.addedWords + " added words" : "Review text differs";
+        btn.addEventListener("click", () => openDiffModal(item));
+        textCell.appendChild(btn);
+      } else if (item.status === "match") {
+        textCell.appendChild(makeEl("span", "badge badge-match", "Match"));
+      } else {
+        textCell.appendChild(makeEl("span", "muted", item.status === "steam-only" ? "Steam only" : "BG only"));
+      }
+      row.appendChild(textCell);
+
+      row.appendChild(valueCell("steam-helpful", item.steam ? formatNumber(item.helpful) : "·", item.steam ? "Steam helpful votes" : "No Steam review"));
+      row.appendChild(valueCell("steam-funny", item.steam ? formatNumber(item.funny) : "·", item.steam ? "Steam funny votes" : "No Steam review"));
+      row.appendChild(valueCell("bg-likes", item.backloggd ? formatNumber(item.bgLikes) : "·", item.backloggd ? "Backloggd likes" : "No Backloggd review"));
+      els.reviewsList.appendChild(row);
+    }
+  }
+
+  function openDiffModal(item) {
+    state.activeDiffItem = item;
+    els.diffModalTitle.textContent = item.title;
+
+    const diff = item.diff || window.ReviewDiff.compareReviews(
+      item.steam ? item.steam.text : "",
+      item.backloggd ? item.backloggd.text : "",
+      {
+        strict: state.settings.strictDiff,
+        ignoreTrailingScore: state.settings.ignoreTrailingScore,
+        ignoreBareTrailingScore: state.settings.ignoreBareTrailingScore
+      }
+    );
+
+    let metaText =
+      formatDiffPct(diff) + " different (" + diff.similarity + "% similar), " +
+      diff.removedWords + " removed vs Steam, " +
+      diff.addedWords + " added on Backloggd (" +
+      diff.steamWordCount + " vs " + diff.backloggdWordCount + " words)";
+    if (diff.steamWordCount === 0 || diff.backloggdWordCount === 0) {
+      metaText += ", one side has no parsed text";
+    }
+    if (item.editionInfo && (item.editionInfo.backloggdEdition || item.editionInfo.steamEdition)) {
+      metaText += ", Edition: Steam " + (item.editionInfo.steamEdition || "none") +
+        " vs Backloggd " + (item.editionInfo.backloggdEdition || "none");
+    }
+    if (item.matchMethod === "body-fallback") {
+      metaText += ", Paired by review text";
+      if (item.titleFallbackSource) {
+        metaText += " (title from " + item.titleFallbackSource + ")";
+      }
+    }
+    if (item.hasInlineVote) {
+      metaText += ", Vote: Steam " + (item.steamVote ? item.steamVote.raw : "none") +
+        " vs Backloggd " + (item.backloggdVote ? item.backloggdVote.raw : "none");
+    }
+    const modalStScore = (item.steamVote && item.steamVote.outOfTen !== null)
+      ? item.steamVote.outOfTen
+      : (item.steam ? item.steam.inlineScore : null);
+    const modalBgScore = item.backloggdScoreOutOfTen;
+    if (modalStScore !== null && modalBgScore !== null && Math.abs(modalStScore - modalBgScore) >= 0.01) {
+      metaText += ", Score: Steam " + formatScore(modalStScore, true) + "/10 vs Backloggd " + formatScore(modalBgScore, true) + "/10" +
+        (item.scoreMismatch ? " (differs)" : " (within tolerance)");
+    }
+    els.diffModalMeta.textContent = metaText;
+
+    clearEl(els.diffModalLinks);
+    if (item.steam && item.steam.reviewUrl) {
+      const sLink = makeEl("a", "btn btn-sm btn-ghost", "Open on Steam");
+      sLink.href = item.steam.reviewUrl;
+      sLink.target = "_blank";
+      sLink.rel = "noopener noreferrer";
+      els.diffModalLinks.appendChild(sLink);
+    }
+    if (item.backloggd && item.backloggd.reviewUrl) {
+      const bLink = makeEl("a", "btn btn-sm btn-ghost", "Open on Backloggd");
+      bLink.href = item.backloggd.reviewUrl;
+      bLink.target = "_blank";
+      bLink.rel = "noopener noreferrer";
+      els.diffModalLinks.appendChild(bLink);
+    }
+
+    clearEl(els.diffModalBody);
+    diff.tokens.forEach((seg, idx) => {
+      const next = diff.tokens[idx + 1];
+      const trailingSpace = state.settings.strictDiff && next && !seg.value.endsWith("\n") && !/^[,.;:!?%\)\]\}\n]/.test(next.value) ? " " : "";
+      if (seg.type === "equal") {
+        els.diffModalBody.appendChild(document.createTextNode(seg.value + trailingSpace));
+      } else {
+        const cls = seg.type === "removed" ? "diff-removed" : "diff-added";
+        els.diffModalBody.appendChild(makeEl("span", cls, seg.value));
+        if (trailingSpace) els.diffModalBody.appendChild(document.createTextNode(trailingSpace));
+      }
+    });
+
+    els.diffModal.classList.remove("hidden");
+  }
+
+  function closeDiffModal() {
+    els.diffModal.classList.add("hidden");
+    state.activeDiffItem = null;
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function resolveSteamAppName(appId) {
+    let r = await fetch("https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english");
+    if (r.status === 429) {
+      await sleep(1200);
+      r = await fetch("https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english");
+    }
+    if (r.ok) {
+      const json = await r.json();
+      const rawName = json[appId] && json[appId].success && json[appId].data && json[appId].data.name;
+      if (rawName && String(rawName).trim() && !window.ReviewParsers.isPlaceholderSteamTitle(rawName)) {
+        return String(rawName).trim();
+      }
+    }
+
+    const pageResp = await fetch("https://steamcommunity.com/app/" + appId + "/", { credentials: "include" });
+    if (pageResp.ok) {
+      const doc = window.ReviewParsers.parseHtml(await pageResp.text());
+      const hubTitle = doc.querySelector(".apphub_AppName");
+      if (hubTitle && hubTitle.textContent.trim() && !window.ReviewParsers.isPlaceholderSteamTitle(hubTitle.textContent)) {
+        return hubTitle.textContent.trim();
+      }
+      const og = doc.querySelector('meta[property="og:title"]');
+      const metaTitle = (og && og.getAttribute("content")) || (doc.title || "");
+      const cleaned = metaTitle.replace(/^Steam Community\s*::\s*/i, "").trim();
+      if (cleaned && !/^(steam community|error|welcome to steam)$/i.test(cleaned) && !window.ReviewParsers.isPlaceholderSteamTitle(cleaned)) {
+        return cleaned;
+      }
+    }
+    return "";
+  }
+
+  async function fetchSteamReviews() {
+    const baseUrl = window.ReviewParsers.normalizeSteamReviewsUrl(state.settings.steamUrl);
+    const maxPagesCap = Math.max(1, Math.min(50, state.settings.maxPages || 25));
+
+    setStatus("Syncing Steam p.1...", "syncing");
+    const resp1 = await fetch(baseUrl + "?p=1", { credentials: "include" });
+    if (!resp1.ok) {
+      throw new Error("Steam returned HTTP " + resp1.status);
+    }
+    const html1 = await resp1.text();
+    const page1 = window.ReviewParsers.parseSteamPage(html1, baseUrl);
+    const allReviews = page1.reviews.slice();
+    const totalPages = Math.min(maxPagesCap, Math.max(1, page1.maxPage));
+
+    let pagesFetched = 1;
+    for (let p = 2; p <= totalPages; p += 1) {
+      setStatus("Syncing Steam p." + p + "/" + totalPages + "...", "syncing");
+      await sleep(350);
+      const resp = await fetch(baseUrl + "?p=" + p, { credentials: "include" });
+      if (!resp.ok) break;
+      const html = await resp.text();
+      const parsed = window.ReviewParsers.parseSteamPage(html, baseUrl);
+      if (parsed.reviews.length === 0) break;
+      allReviews.push(...parsed.reviews);
+      pagesFetched += 1;
+    }
+
+    // Resolve official game names for any missing appId titles using Steam's public appdetails endpoint
+    const missingIds = Array.from(new Set(
+      allReviews
+        .filter((r) => r.appId && (!r.titleResolved || window.ReviewParsers.isPlaceholderSteamTitle(r.title)) && (!state.appNameCache[r.appId] || window.ReviewParsers.isPlaceholderSteamTitle(state.appNameCache[r.appId])))
+        .map((r) => r.appId)
+    ));
+
+    if (missingIds.length > 0) {
+      setStatus("Resolving " + missingIds.length + " game titles...", "syncing");
+      for (let i = 0; i < missingIds.length; i += 1) {
+        const appId = missingIds[i];
+        try {
+          const resolvedName = await resolveSteamAppName(appId);
+          if (resolvedName) {
+            state.appNameCache[appId] = resolvedName;
+          }
+        } catch (_err) {
+          // Keep existing fallback title for body-fallback matching and diagnostics
+        }
+        if (i < missingIds.length - 1) await sleep(150);
+      }
+    }
+
+    // Apply cached and newly resolved Steam names BEFORE returning so storage never holds stale placeholders
+    const resolvedReviews = window.ReviewParsers.applyCachedSteamTitles(allReviews, state.appNameCache);
+    const unresolvedAppIds = getUnresolvedSteamIds(resolvedReviews);
+
+    return {
+      reviews: resolvedReviews,
+      pages: pagesFetched,
+      boxesPage1: page1.boxCount,
+      unresolvedCount: unresolvedAppIds.length,
+      unresolvedAppIds
+    };
+  }
+
+  async function fetchBackloggdDirect() {
+    const baseUrl = window.ReviewParsers.normalizeBackloggdReviewsUrl(state.settings.backloggdUrl);
+    const maxPagesCap = Math.max(1, Math.min(50, state.settings.maxPages || 25));
+
+    setStatus("Syncing Backloggd p.1...", "syncing");
+    const resp1 = await fetch(baseUrl + "?page=1", { credentials: "include" });
+    const html1 = await resp1.text();
+    const check = window.ReviewParsers.isChallengePage(html1, resp1.status);
+    if (check.blocked) {
+      return { blocked: true, reason: check.reason };
+    }
+
+    const page1 = window.ReviewParsers.parseBackloggdPage(html1, baseUrl);
+    if (page1.reviews.length === 0) {
+      return { blocked: true, reason: resp1.ok ? "No reviews parsed from background HTML" : ("HTTP " + resp1.status) };
+    }
+
+    const allReviews = page1.reviews.slice();
+    const totalPages = Math.min(maxPagesCap, Math.max(1, page1.maxPage));
+    let pagesFetched = 1;
+
+    for (let p = 2; p <= totalPages; p += 1) {
+      setStatus("Syncing Backloggd p." + p + "/" + totalPages + "...", "syncing");
+      await sleep(550);
+      const resp = await fetch(baseUrl + "?page=" + p, { credentials: "include" });
+      if (!resp.ok) break;
+      const html = await resp.text();
+      if (window.ReviewParsers.isChallengePage(html, resp.status).blocked) break;
+      const parsed = window.ReviewParsers.parseBackloggdPage(html, baseUrl);
+      if (parsed.reviews.length === 0) break;
+      allReviews.push(...parsed.reviews);
+      pagesFetched += 1;
+    }
+
+    return { blocked: false, reviews: allReviews, pages: pagesFetched };
+  }
+
+  async function startBackloggdTabSync(makeActive) {
+    const url = window.ReviewParsers.normalizeBackloggdReviewsUrl(state.settings.backloggdUrl);
+    const requestId = "rp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    state.activeBackloggdRequestId = requestId;
+    setStatus("Waiting for Backloggd tab...", "syncing");
+    await browser.runtime.sendMessage({
+      type: "START_BACKLOGGD_TAB_SYNC",
+      requestId,
+      url,
+      active: Boolean(makeActive),
+      maxPages: state.settings.maxPages
+    });
+  }
+
+  async function refreshAll() {
+    if (state.syncing) return;
+    state.syncing = true;
+    state.activeBackloggdRequestId = null;
+    if (state.backloggdFallbackTimer !== null) {
+      clearTimeout(state.backloggdFallbackTimer);
+      state.backloggdFallbackTimer = null;
+    }
+    els.refreshBtn.disabled = true;
+    hideAlert();
+
+    let steamResult = null;
+    let guidesSynced = false;
+    state.activeRefreshId = "refresh-" + Date.now();
+    state.voteChanges = [];
+    let bgMode = "direct";
+
+    try {
+      steamResult = await fetchSteamReviews();
+      state.steamReviews = steamResult.reviews;
+    } catch (err) {
+      showAlert("Steam sync failed: " + (err && err.message ? err.message : String(err)));
+    }
+
+    try {
+      state.guides = await fetchSteamGuides();
+      guidesSynced = true;
+    } catch (err) {
+      showAlert("Steam guides could not be refreshed. Existing guide data has been kept. " + (err && err.message ? err.message : ""));
+    }
+
+    try {
+      const bgRes = await fetchBackloggdDirect();
+      if (bgRes.blocked) {
+        bgMode = "tab-fallback";
+        showAlert(
+          "Backloggd asked for a browser check (" + bgRes.reason + "). Click Open tab to finish syncing through Firefox directly.",
+          "Sync Backloggd tab",
+          () => startBackloggdTabSync(true)
+        );
+        // Also kick off a silent background tab attempt in case clearance passes silently
+        await startBackloggdTabSync(false);
+      } else {
+        state.backloggdReviews = bgRes.reviews;
+        state.diagnostics = {
+          steamCount: state.steamReviews.length,
+          steamPages: steamResult ? steamResult.pages : (state.diagnostics ? state.diagnostics.steamPages : 0),
+          steamBoxes: steamResult ? steamResult.boxesPage1 : (state.diagnostics ? state.diagnostics.steamBoxes : 0),
+          bgCount: state.backloggdReviews.length,
+          bgPages: bgRes.pages,
+          bgMode,
+          unresolvedSteamCount: steamResult ? steamResult.unresolvedCount : 0,
+          unresolvedAppIds: steamResult ? steamResult.unresolvedAppIds.slice(0, 20) : []
+        };
+      }
+    } catch (err) {
+      showAlert(
+        "Direct Backloggd fetch hit a network block. Use the Backloggd tab sync button instead.",
+        "Sync Backloggd tab",
+        () => startBackloggdTabSync(true)
+      );
+    }
+
+    state.lastUpdated = new Date().toISOString();
+    if (steamResult && bgMode === "tab-fallback") {
+      state.diagnostics = Object.assign({}, state.diagnostics || {}, {
+        steamCount: state.steamReviews.length,
+        steamPages: steamResult.pages,
+        steamBoxes: steamResult.boxesPage1,
+        bgCount: state.backloggdReviews.length,
+        bgPages: state.diagnostics ? state.diagnostics.bgPages : 0,
+        bgMode,
+        unresolvedSteamCount: steamResult.unresolvedCount,
+        unresolvedAppIds: steamResult.unresolvedAppIds.slice(0, 20)
+      });
+    } else if (!state.diagnostics && steamResult) {
+      state.diagnostics = {
+        steamCount: state.steamReviews.length,
+        steamPages: steamResult.pages,
+        steamBoxes: steamResult.boxesPage1,
+        bgCount: state.backloggdReviews.length,
+        bgPages: 0,
+        bgMode,
+        unresolvedSteamCount: steamResult.unresolvedCount,
+        unresolvedAppIds: steamResult.unresolvedAppIds.slice(0, 20)
+      };
+    }
+
+    commitVoteSnapshot({ steam: Boolean(steamResult), backloggd: bgMode !== "tab-fallback", guides: guidesSynced }, state.activeRefreshId);
+    await saveToStorage();
+    renderAll();
+
+    if (bgMode !== "tab-fallback") {
+      setStatus("Synced", "ok");
+      state.syncing = false;
+      els.refreshBtn.disabled = false;
+    } else {
+      // Tab listener will finish unlocking refresh
+      if (state.backloggdFallbackTimer !== null) clearTimeout(state.backloggdFallbackTimer);
+      state.backloggdFallbackTimer = setTimeout(() => {
+        state.backloggdFallbackTimer = null;
+        if (state.syncing) {
+          state.syncing = false;
+          els.refreshBtn.disabled = false;
+          setStatus("Steam synced", "warn");
+        }
+      }, 40000);
+    }
+  }
+
+  function handleRuntimeMessage(msg) {
+    if (!msg || typeof msg.type !== "string") return;
+
+    if (msg.type === "BACKLOGGD_SYNC_PROGRESS") {
+      if (!state.activeBackloggdRequestId || msg.requestId !== state.activeBackloggdRequestId) return;
+      setStatus("Syncing Backloggd p." + msg.page + "/" + msg.totalPages + "...", "syncing");
+    } else if (msg.type === "BACKLOGGD_SYNC_CHALLENGE") {
+      if (!state.activeBackloggdRequestId || msg.requestId !== state.activeBackloggdRequestId) return;
+      showAlert(msg.message, "Focus Backloggd tab", async () => {
+        const tabs = await browser.tabs.query({ url: ["*://backloggd.com/u/*/reviews*", "*://www.backloggd.com/u/*/reviews*"] });
+        if (tabs.length > 0 && tabs[0].id !== undefined) {
+          browser.tabs.update(tabs[0].id, { active: true });
+        } else {
+          startBackloggdTabSync(true);
+        }
+      });
+    } else if (msg.type === "BACKLOGGD_SYNC_RESULT") {
+      if (!state.activeBackloggdRequestId || msg.requestId !== state.activeBackloggdRequestId) return;
+      if (state.backloggdFallbackTimer !== null) {
+        clearTimeout(state.backloggdFallbackTimer);
+        state.backloggdFallbackTimer = null;
+      }
+      state.syncing = false;
+      els.refreshBtn.disabled = false;
+      if (msg.ok && Array.isArray(msg.reviews)) {
+        state.backloggdReviews = msg.reviews;
+        const unresolvedAppIds = getUnresolvedSteamIds(state.steamReviews);
+        state.lastUpdated = new Date().toISOString();
+        state.diagnostics = Object.assign({}, state.diagnostics || {}, {
+          steamCount: state.steamReviews.length,
+          bgCount: msg.reviews.length,
+          bgPages: msg.pagesFetched || 1,
+          bgMode: "tab",
+          unresolvedSteamCount: unresolvedAppIds.length,
+          unresolvedAppIds: unresolvedAppIds.slice(0, 20)
+        });
+        hideAlert();
+        commitVoteSnapshot({ steam: false, backloggd: true, guides: false }, state.activeRefreshId);
+        saveToStorage().then(() => {
+          renderAll();
+          setStatus("Synced", "ok");
+        });
+      } else {
+        setStatus("Backloggd error", "warn");
+        showAlert("Backloggd tab sync could not read reviews. Make sure the page loads normally and try again.");
+      }
+    }
+  }
+
+  function exportJson() {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      settings: state.settings,
+      steamReviews: state.steamReviews,
+      backloggdReviews: state.backloggdReviews,
+      appNameCache: state.appNameCache,
+      lastUpdated: state.lastUpdated,
+      diagnostics: state.diagnostics,
+      voteSnapshot: state.voteSnapshot,
+      voteChanges: state.voteChanges,
+      voteHistory: state.voteHistory,
+      guides: state.guides,
+      manualGuides: state.manualGuides
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "writing-pulse-backup.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function importJson(file) {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || "{}"));
+        if (Array.isArray(parsed.steamReviews)) state.steamReviews = parsed.steamReviews;
+        if (Array.isArray(parsed.backloggdReviews)) state.backloggdReviews = parsed.backloggdReviews;
+        if (parsed.appNameCache !== undefined) {
+          if (!parsed.appNameCache || Object.getPrototypeOf(parsed.appNameCache) !== Object.prototype) {
+            throw new Error("Invalid appNameCache");
+          }
+          state.appNameCache = parsed.appNameCache;
+        }
+        if (parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed.settings)) {
+          state.settings = Object.assign({}, DEFAULT_SETTINGS, parsed.settings);
+          syncSettingsForm();
+        }
+        if (parsed.lastUpdated) state.lastUpdated = parsed.lastUpdated;
+        if (parsed.diagnostics !== undefined) state.diagnostics = parsed.diagnostics;
+        if (parsed.voteSnapshot && typeof parsed.voteSnapshot === "object") state.voteSnapshot = parsed.voteSnapshot;
+        if (Array.isArray(parsed.voteChanges)) state.voteChanges = parsed.voteChanges;
+        else state.voteChanges = [];
+        if (Array.isArray(parsed.voteHistory)) state.voteHistory = parsed.voteHistory.slice(-5);
+        if (Array.isArray(parsed.guides)) state.guides = parsed.guides;
+        if (Array.isArray(parsed.manualGuides)) state.manualGuides = parsed.manualGuides;
+        state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(state.steamReviews, state.appNameCache);
+        if (!parsed.voteSnapshot) state.voteSnapshot = buildVoteSnapshot(state.steamReviews, state.backloggdReviews, state.guides);
+        if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
+        await saveToStorage();
+        renderAll();
+        setStatus("Imported", "ok");
+      } catch (_err) {
+        showAlert("Could not parse that JSON backup file.");
+      } finally {
+        els.importFileInput.value = "";
+      }
+    };
+    reader.readAsText(file);
+  }
+
+
+  function escapePreviewHtml(value) {
+    return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function renderSteamPreview(source) {
+    let html = escapePreviewHtml(source);
+    html = html.replace(/\[h1\]([\s\S]*?)\[\/h1\]/gi, "<h1>$1</h1>")
+      .replace(/\[h2\]([\s\S]*?)\[\/h2\]/gi, "<h2>$1</h2>")
+      .replace(/\[b\]([\s\S]*?)\[\/b\]/gi, "<strong>$1</strong>")
+      .replace(/\[i\]([\s\S]*?)\[\/i\]/gi, "<em>$1</em>")
+      .replace(/\[u\]([\s\S]*?)\[\/u\]/gi, "<u>$1</u>")
+      .replace(/\[strike\]([\s\S]*?)\[\/strike\]/gi, "<s>$1</s>")
+      .replace(/\[spoiler\]([\s\S]*?)\[\/spoiler\]/gi, '<span class="steam-preview-spoiler">$1</span>')
+      .replace(/\[quote\]([\s\S]*?)\[\/quote\]/gi, "<blockquote>$1</blockquote>")
+      .replace(/\[code\]([\s\S]*?)\[\/code\]/gi, "<pre>$1</pre>")
+      .replace(/\[hr\]/gi, "<hr>");
+    html = html.replace(/\[url=(https?:\/\/[^\]\s]+)\]([\s\S]*?)\[\/url\]/gi, (_m, url, label) =>
+      '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + '</a>');
+    html = html.replace(/\[url\](https?:\/\/[^\[]+)\[\/url\]/gi, (_m, url) =>
+      '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>');
+    html = html.replace(/\[list\]([\s\S]*?)\[\/list\]/gi, (_m, body) => {
+      const items = body.split(/\[\*\]/i).map((part) => part.trim()).filter(Boolean);
+      return '<ul>' + items.map((item) => '<li>' + item.replace(/\n/g, '<br>') + '</li>').join('') + '</ul>';
+    });
+    html = html.replace(/\[\*\]/g, '• ')
+      .replace(/\[\/?(?:h[1-6]|b|i|u|strike|spoiler|quote|code|list|url)(?:=[^\]]*)?\]/gi, '')
+      .replace(/\n/g, '<br>');
+    return html.trim() ? html : '<p class="muted">Your formatted review will appear here.</p>';
+  }
+
+  function updatePlayground() {
+    const source = els.playgroundInput.value;
+    const count = source.length;
+    const over = count > 8000;
+    els.playgroundCount.textContent = count.toLocaleString("en-US") + " / 8,000 characters";
+    els.playgroundCount.classList.toggle("is-over-limit", over);
+    els.playgroundCountStatus.textContent = over
+      ? (count - 8000).toLocaleString("en-US") + " characters over Steam's limit"
+      : "Within Steam's limit, " + (8000 - count).toLocaleString("en-US") + " remaining";
+    els.playgroundCountStatus.classList.toggle("is-over-limit", over);
+    els.playgroundPreview.innerHTML = renderSteamPreview(source);
+  }
+
+  function insertPlaygroundTag(template) {
+    const parts = String(template || "").split("|");
+    const before = parts[0] || "";
+    const after = parts[1] || "";
+    const input = els.playgroundInput;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const selected = input.value.slice(start, end);
+    const insertion = before + selected + after;
+    input.setRangeText(insertion, start, end, "select");
+    if (!selected) input.setSelectionRange(start + before.length, start + before.length);
+    input.focus();
+    updatePlayground();
+  }
+
+  function openPlayground() {
+    els.playgroundModal.classList.remove("hidden");
+    updatePlayground();
+    els.playgroundInput.focus();
+  }
+
+  function setPlaygroundReadingMode(enabled) {
+    const active = Boolean(enabled);
+    els.playgroundModal.classList.toggle("is-reading", active);
+    els.playgroundModal.querySelector(".playground-card").classList.toggle("is-reading", active);
+    els.playgroundReadingBtn.textContent = active ? "Exit full screen" : "Read full screen";
+    els.playgroundReadingBtn.setAttribute("aria-pressed", String(active));
+    if (active) els.playgroundPreview.setAttribute("tabindex", "-1");
+    else els.playgroundPreview.removeAttribute("tabindex");
+  }
+
+  function closePlayground() {
+    setPlaygroundReadingMode(false);
+    els.playgroundModal.classList.add("hidden");
+  }
+
+  function bindEvents() {
+    els.refreshBtn.addEventListener("click", refreshAll);
+    els.playgroundBtn.addEventListener("click", openPlayground);
+    els.closePlaygroundBtn.addEventListener("click", closePlayground);
+    els.playgroundReadingBtn.addEventListener("click", () => {
+      setPlaygroundReadingMode(!els.playgroundModal.classList.contains("is-reading"));
+    });
+    els.playgroundModal.addEventListener("click", (event) => {
+      if (event.target === els.playgroundModal) closePlayground();
+    });
+    els.playgroundInput.addEventListener("input", updatePlayground);
+    els.playgroundModal.querySelectorAll("[data-insert]").forEach((button) => {
+      button.addEventListener("click", () => insertPlaygroundTag(button.dataset.insert));
+    });
+    els.copyPlaygroundBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(els.playgroundInput.value);
+        els.copyPlaygroundBtn.textContent = "Copied";
+        setTimeout(() => { els.copyPlaygroundBtn.textContent = "Copy review"; }, 1400);
+      } catch (_error) {
+        els.playgroundInput.focus();
+        els.playgroundInput.select();
+        showAlert("Clipboard access was unavailable. The review text is selected so you can copy it manually.");
+      }
+    });
+    els.addGuideBtn.addEventListener("click", async () => {
+      const raw = els.guideUrlInput.value.trim();
+      try {
+        const url = new URL(raw);
+        const id = url.searchParams.get("id");
+        if (!["steamcommunity.com", "www.steamcommunity.com"].includes(url.hostname) || !url.pathname.includes("/sharedfiles/filedetails") || !id || !/^\d+$/.test(id)) {
+          throw new Error("Paste a valid Steam Community guide URL.");
+        }
+        if (!(state.manualGuides || []).some((guide) => String(guide.id) === id)) {
+          state.manualGuides.push({ id, url: "https://steamcommunity.com/sharedfiles/filedetails/?id=" + id });
+        }
+        await saveToStorage();
+        els.guideUrlInput.value = "";
+        await refreshAll();
+      } catch (error) {
+        showAlert(error && error.message ? error.message : "Could not add that Steam guide URL.");
+      }
+    });
+    els.guideUrlInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") els.addGuideBtn.click();
+    });
+
+    els.settingsBtn.addEventListener("click", () => {
+      const open = els.settingsPanel.classList.toggle("hidden") === false;
+      els.settingsBtn.setAttribute("aria-expanded", String(open));
+    });
+
+    els.closeSettingsBtn.addEventListener("click", () => {
+      els.settingsPanel.classList.add("hidden");
+      els.settingsBtn.setAttribute("aria-expanded", "false");
+    });
+
+    els.saveSettingsBtn.addEventListener("click", async () => {
+      state.settings.steamUrl = els.steamUrlInput.value.trim() || DEFAULT_SETTINGS.steamUrl;
+      state.settings.backloggdUrl = els.backloggdUrlInput.value.trim() || DEFAULT_SETTINGS.backloggdUrl;
+      state.settings.maxPages = Math.max(1, Math.min(50, parseInt(els.maxPagesInput.value, 10) || 25));
+      state.settings.autoRefreshOnLaunch = els.autoRefreshToggle.checked;
+      state.settings.ignoreTrailingScore = els.ignoreScoreDiffToggle.checked;
+      state.settings.ignoreBareTrailingScore = els.ignoreBareScoreDiffToggle.checked;
+      state.settings.strictDiff = els.strictDiffToggle.checked;
+      state.settings.scoreTolerance = parseScoreTolerance(els.scoreToleranceInput.value);
+      els.scoreToleranceInput.value = String(state.settings.scoreTolerance);
+      await saveToStorage();
+      renderAll();
+      setStatus("Settings saved", "ok");
+    });
+
+    els.ignoreScoreDiffToggle.addEventListener("change", () => {
+      state.settings.ignoreTrailingScore = els.ignoreScoreDiffToggle.checked;
+      saveToStorage();
+      renderAll();
+    });
+
+    els.ignoreBareScoreDiffToggle.addEventListener("change", () => {
+      state.settings.ignoreBareTrailingScore = els.ignoreBareScoreDiffToggle.checked;
+      saveToStorage();
+      renderAll();
+    });
+
+    els.strictDiffToggle.addEventListener("change", () => {
+      state.settings.strictDiff = els.strictDiffToggle.checked;
+      saveToStorage();
+      renderAll();
+    });
+
+    els.scoreToleranceInput.addEventListener("change", () => {
+      state.settings.scoreTolerance = parseScoreTolerance(els.scoreToleranceInput.value);
+      els.scoreToleranceInput.value = String(state.settings.scoreTolerance);
+      saveToStorage();
+      renderAll();
+    });
+
+    els.syncBgTabBtn.addEventListener("click", () => {
+      state.activeRefreshId = "refresh-" + Date.now();
+      state.voteChanges = [];
+      startBackloggdTabSync(true);
+    });
+    els.exportBtn.addEventListener("click", exportJson);
+    els.importBtn.addEventListener("click", () => els.importFileInput.click());
+    els.importFileInput.addEventListener("change", () => {
+      if (els.importFileInput.files && els.importFileInput.files[0]) {
+        importJson(els.importFileInput.files[0]);
+      }
+    });
+
+    els.clearCacheBtn.addEventListener("click", async () => {
+      state.steamReviews = [];
+      state.backloggdReviews = [];
+      state.voteSnapshot = { steam: {}, backloggd: {}, guides: {} };
+      state.voteChanges = [];
+      state.voteHistory = [];
+      state.guides = [];
+      state.manualGuides = [];
+      // Preserve resolved Steam titles to avoid unnecessary appdetails requests and rate limits.
+      state.lastUpdated = null;
+      state.diagnostics = null;
+      await saveToStorage();
+      renderAll();
+      setStatus("Cache cleared", "");
+    });
+
+    els.searchInput.addEventListener("input", () => {
+      state.search = els.searchInput.value;
+      renderReviewsList();
+    });
+
+    els.reviewsList.addEventListener("click", (ev) => {
+      const sortButton = ev.target.closest(".table-sort-button");
+      if (!sortButton) return;
+      const nextSort = sortButton.dataset.sort;
+      if (state.sort === nextSort) {
+        state.sortDirection = state.sortDirection === "asc" ? "desc" : "asc";
+      } else {
+        state.sort = nextSort;
+        state.sortDirection = nextSort === "title" ? "asc" : "desc";
+      }
+      renderReviewsList();
+    });
+
+    els.filterPills.addEventListener("click", (ev) => {
+      const target = ev.target.closest(".pill");
+      if (!target) return;
+      state.filter = target.getAttribute("data-filter") || "all";
+      els.filterPills.querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+      target.classList.add("active");
+      renderReviewsList();
+    });
+
+    els.closeDiffModalBtn.addEventListener("click", closeDiffModal);
+    els.diffModal.addEventListener("click", (ev) => {
+      if (ev.target === els.diffModal) closeDiffModal();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !els.playgroundModal.classList.contains("hidden") && els.playgroundModal.classList.contains("is-reading")) {
+        setPlaygroundReadingMode(false);
+      } else if (ev.key === "Escape" && !els.playgroundModal.classList.contains("hidden")) {
+        closePlayground();
+      } else if (ev.key === "Escape" && !els.diffModal.classList.contains("hidden")) {
+        closeDiffModal();
+      }
+    });
+
+    browser.runtime.onMessage.addListener(handleRuntimeMessage);
+  }
+
+  async function init() {
+    document.querySelectorAll("[id]").forEach((el) => {
+      els[el.id] = el;
+    });
+
+    bindEvents();
+    await loadFromStorage();
+    renderAll();
+
+    if (state.settings.autoRefreshOnLaunch) {
+      refreshAll();
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

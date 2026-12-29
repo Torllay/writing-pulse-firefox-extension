@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Writing Pulse Dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="bar b1"></span>
+          <span class="bar b2"></span>
+          <span class="bar b3"></span>
+        </div>
+        <div>
+          <h1 class="brand-title">Writing Pulse</h1>
+          <p class="brand-sub" id="lastUpdated">No snapshot saved yet</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="status-pill" id="statusPill">Ready</span>
+        <button type="button" class="btn btn-primary" id="refreshBtn">Refresh</button>
+        <button type="button" class="btn btn-ghost" id="playgroundBtn" aria-haspopup="dialog">▤ Review playground</button>
+        <button type="button" class="btn btn-ghost" id="settingsBtn" aria-expanded="false">Settings</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="alert-banner hidden" id="alertBanner" role="status">
+      <span id="alertText"></span>
+      <div class="alert-actions" id="alertActions"></div>
+    </section>
+
+    <section class="settings-panel hidden" id="settingsPanel">
+      <div class="panel-header">
+        <h2>Profile and sync settings</h2>
+        <button type="button" class="btn btn-sm btn-ghost" id="closeSettingsBtn">Close</button>
+      </div>
+      <div class="settings-grid">
+        <label class="field">
+          <span>Steam reviews URL</span>
+          <input type="url" id="steamUrlInput" placeholder="https://steamcommunity.com/id/Torllay/reviews">
+        </label>
+        <label class="field">
+          <span>Backloggd reviews URL</span>
+          <input type="url" id="backloggdUrlInput" placeholder="https://backloggd.com/u/Torllay/reviews/">
+        </label>
+        <label class="field field-sm">
+          <span>Max pages per site</span>
+          <input type="number" id="maxPagesInput" min="1" max="50" value="25">
+        </label>
+        <label class="field field-sm">
+          <span>Score mismatch alert threshold (/10, half a star by default)</span>
+          <input type="number" id="scoreToleranceInput" min="0" max="2" step="0.1" value="1.0">
+        </label>
+      </div>
+      <div class="toggles-row">
+        <label class="toggle">
+          <input type="checkbox" id="autoRefreshToggle">
+          <span>Auto-refresh on dashboard launch</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="ignoreScoreDiffToggle" checked>
+          <span>Ignore trailing /10 or /5 vote (like 10/10, 9.5/10) in wording diffs</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="ignoreBareScoreDiffToggle" checked>
+          <span>Ignore bare trailing vote (like 9.5 or 9) in wording diffs</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="strictDiffToggle">
+          <span>Strict diff (include punctuation, casing, and line breaks)</span>
+        </label>
+      </div>
+      <div class="settings-footer">
+        <div class="settings-buttons">
+          <button type="button" class="btn btn-primary btn-sm" id="saveSettingsBtn">Save settings</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="syncBgTabBtn">Sync Backloggd via tab</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="exportBtn">Export JSON</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="importBtn">Import JSON</button>
+          <input type="file" id="importFileInput" accept="application/json" class="hidden">
+          <button type="button" class="btn btn-danger btn-sm" id="clearCacheBtn">Clear cache</button>
+        </div>
+        <p class="diagnostics" id="diagnosticsText">Diagnostics will appear after your first sync.</p>
+      </div>
+    </section>
+
+    <section class="stats-grid" id="statsGrid" aria-label="Quick stats">
+      <div class="stat-card">
+        <span class="stat-label">Total reviews</span>
+        <strong class="stat-value" id="statTotal">0</strong>
+        <span class="stat-meta" id="statTotalMeta">0 Steam, 0 Backloggd</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Helpful votes</span>
+        <strong class="stat-value" id="statHelpful">0</strong>
+        <span class="stat-meta" id="statHelpfulMeta">Steam 👍 avg 0.0 · Backloggd 👍 0, avg 0.0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Funny votes</span>
+        <strong class="stat-value" id="statFunny">0</strong>
+        <span class="stat-meta" id="statBgLikesMeta">Steam 😂 avg 0.0 per review</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Recommended ratio</span>
+        <strong class="stat-value" id="statRecRatio">0%</strong>
+        <div class="ratio-bar" aria-hidden="true">
+          <div class="ratio-fill" id="ratioFill"></div>
+        </div>
+        <span class="stat-meta" id="statRecMeta">0 rec, 0 not rec</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Average score</span>
+        <strong class="stat-value" id="statAvgScore">N/A</strong>
+        <span class="stat-meta" id="statScoreMeta">Out of 10</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Hours played</span>
+        <strong class="stat-value" id="statHours">0</strong>
+        <span class="stat-meta" id="statHoursMeta">0 avg per review</span>
+      </div>
+    </section>
+
+    <section class="highlights-grid">
+      <div class="glass-card">
+        <div class="section-head">
+          <h2>Most helpful</h2>
+          <span class="muted">Top 5 on Steam</span>
+        </div>
+        <div class="compact-list" id="topHelpfulList">
+          <p class="empty-inline">Click Refresh to load your reviews.</p>
+        </div>
+      </div>
+
+      <div class="glass-card">
+        <div class="section-head">
+          <h2>Latest reviews</h2>
+          <span class="muted">Newest 5</span>
+        </div>
+        <div class="compact-list" id="latestList">
+          <p class="empty-inline">Click Refresh to load your reviews.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="glass-card guides-section">
+      <div class="section-head">
+        <h2>Steam guides</h2>
+        <a class="muted guide-profile-link" href="https://steamcommunity.com/id/Torllay/myworkshopfiles/?section=guides" target="_blank" rel="noopener noreferrer">Open all guides ↗</a>
+      </div>
+      <p class="guides-intro">All published guides discovered from your Steam profile, with ratings, unique visitors, and current favorites. Add a link once if a guide is not listed on your profile.</p>
+      <div class="guide-add-row">
+        <input id="guideUrlInput" type="url" placeholder="Paste a Steam guide URL" aria-label="Steam guide URL">
+        <button id="addGuideBtn" class="secondary-btn" type="button">Add guide</button>
+      </div>
+      <div class="guides-list" id="guidesList">
+        <p class="empty-inline">Click Refresh to load your Steam guides.</p>
+      </div>
+    </section>
+
+    <section class="glass-card vote-changes-section">
+      <div class="section-head">
+        <h2>Vote changes since last refresh</h2>
+        <span class="muted">Top 10 gains</span>
+      </div>
+      <div class="vote-changes-list" id="voteChangesList">
+        <p class="empty-inline">Refresh again after a later point in time to compare vote changes.</p>
+      </div>
+      <div class="history-divider"></div>
+      <div class="section-head history-section-head">
+        <h3>Last five refreshes</h3>
+        <span class="muted">Vote changes by date</span>
+      </div>
+      <div class="vote-history-list" id="voteHistoryList">
+        <p class="empty-inline">Your last five refreshes will appear here.</p>
+      </div>
+    </section>
+
+    <section class="glass-card all-reviews-section">
+      <div class="controls-bar">
+        <div class="search-wrap">
+          <input type="search" id="searchInput" placeholder="Search game title, app ID, review ID, or text...">
+        </div>
+
+
+      </div>
+
+      <div class="filter-pills" id="filterPills">
+        <button type="button" class="pill active" data-filter="all">All</button>
+        <button type="button" class="pill" data-filter="recommended">Recommended</button>
+        <button type="button" class="pill" data-filter="not-recommended">Not recommended</button>
+        <button type="button" class="pill" data-filter="diff">Wording diff</button>
+        <button type="button" class="pill" data-filter="match">Matched</button>
+        <button type="button" class="pill" data-filter="steam-only">Steam only</button>
+        <button type="button" class="pill" data-filter="backloggd-only">Backloggd only</button>
+        <button type="button" class="pill" data-filter="inline-vote">Vote /10 or bare</button>
+        <button type="button" class="pill" data-filter="edition">Edition</button>
+      </div>
+
+      <div class="list-meta-row">
+        <span class="muted" id="visibleCount">0 reviews shown</span>
+      </div>
+
+      <div class="reviews-list reviews-table" id="reviewsList" role="table" aria-label="Review comparison">
+        <div class="empty-state">
+          <h3>No reviews loaded yet</h3>
+          <p>Press Refresh above to pull your Steam and Backloggd reviews directly from Firefox.</p>
+        </div>
+      </div>
+    </section>
+
+
+  </main>
+
+
+  <div class="modal-backdrop hidden" id="playgroundModal" role="dialog" aria-modal="true" aria-labelledby="playgroundTitle">
+    <div class="modal-card playground-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="playgroundTitle">Review playground</h2>
+          <p class="muted">Draft and preview Steam BBCode formatting before posting.</p>
+        </div>
+        <div class="playground-header-actions"><button type="button" class="btn btn-sm btn-ghost" id="playgroundReadingBtn" aria-pressed="false">Read full screen</button><button type="button" class="btn btn-sm btn-ghost" id="closePlaygroundBtn">Close</button></div>
+      </div>
+      <div class="playground-toolbar" role="toolbar" aria-label="Steam formatting">
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[h1]|[/h1]">H1</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[b]|[/b]"><strong>B</strong></button>
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[i]|[/i]"><em>I</em></button>
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[u]|[/u]"><u>U</u></button>
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[spoiler]|[/spoiler]">Spoiler</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[list]
+[*]|
+[/list]">List</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-insert="[quote]|[/quote]">Quote</button>
+      </div>
+      <div class="playground-count-row">
+        <span id="playgroundCount" class="playground-count">0 / 8,000 characters</span>
+        <span id="playgroundCountStatus" class="muted">Within Steam's limit</span>
+      </div>
+      <div class="playground-workspace">
+        <label class="playground-pane">
+          <span class="playground-pane-title">Review source</span>
+          <textarea id="playgroundInput" spellcheck="true" placeholder="Write your review here. Steam formatting tags such as [h1], [b], [i], [spoiler] and [list] are supported in the preview."></textarea>
+        </label>
+        <section class="playground-pane" aria-label="Steam formatted preview">
+          <span class="playground-pane-title">Steam preview</span>
+          <div id="playgroundPreview" class="steam-preview"><p class="muted">Your formatted review will appear here.</p></div>
+        </section>
+      </div>
+      <div class="playground-footer">
+        <span class="muted">The counter includes spaces, punctuation, and line breaks.</span>
+        <button type="button" class="btn btn-sm btn-ghost" id="copyPlaygroundBtn">Copy review</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="diffModal" role="dialog" aria-modal="true" aria-labelledby="diffModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="diffModalTitle">Wording comparison</h2>
+          <p class="muted" id="diffModalMeta"></p>
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost" id="closeDiffModalBtn">Close</button>
+      </div>
+      <div class="modal-links" id="diffModalLinks"></div>
+      <div class="diff-legend">
+        <span class="legend-chip legend-removed">Only on Steam</span>
+        <span class="legend-chip legend-added">Only on Backloggd</span>
+      </div>
+      <div class="diff-body" id="diffModalBody"></div>
+    </div>
+  </div>
+
+  <script src="diff.js"></script>
+  <script src="parsers.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>
