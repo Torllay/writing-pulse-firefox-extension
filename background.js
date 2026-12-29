@@ -52,19 +52,24 @@ async function failSteamGuideScan(state, error) {
 
 async function openOrFocusDashboard() {
   const url = browser.runtime.getURL(DASHBOARD_PATH);
-  const existing = await browser.tabs.query({ url: url + "*" });
-  if (existing.length > 0 && existing[0].id !== undefined) {
-    await browser.tabs.update(existing[0].id, { active: true });
-    if (existing[0].windowId !== undefined) {
-      await browser.windows.update(existing[0].windowId, { focused: true });
-    }
-    return existing[0];
+  // Compare full tab URLs instead of relying on a moz-extension match pattern.
+  const tabs = await browser.tabs.query({});
+  const existing = tabs.find((tab) =>
+    typeof tab.url === "string" &&
+    (tab.url === url || tab.url.startsWith(url + "?") || tab.url.startsWith(url + "#"))
+  );
+
+  if (existing && existing.id !== undefined) {
+    return browser.tabs.update(existing.id, { active: true });
   }
-  return browser.tabs.create({ url });
+
+  return browser.tabs.create({ url, active: true });
 }
 
 browser.action.onClicked.addListener(() => {
-  openOrFocusDashboard();
+  openOrFocusDashboard().catch((error) => {
+    console.error("Writing Pulse could not open its dashboard:", error);
+  });
 });
 
 browser.tabs.onRemoved.addListener(async (tabId) => {
