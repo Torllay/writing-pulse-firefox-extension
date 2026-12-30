@@ -1097,8 +1097,15 @@
       if (state.filter === "edition" && (!item.editionInfo || (!item.editionInfo.backloggdEdition && !item.editionInfo.steamEdition))) return false;
 
       if (qRaw) {
-        const inTitleNorm = Boolean(qNorm) && item.searchNorm.includes(qNorm);
-        if (!item.searchRaw.includes(qRaw) && !inTitleNorm) return false;
+        // Search the complete merged record rather than relying on searchRaw /
+        // searchNorm fields that are not part of the merged review objects.
+        // This covers titles, App IDs, Steam and Backloggd review IDs, URLs,
+        // review text, edition labels and other scalar metadata.
+        const searchable = JSON.stringify(item).toLowerCase();
+        const normalizedSearchable = window.ReviewParsers.normalizeTitleKey(searchable);
+        const inRawData = searchable.includes(qRaw);
+        const inNormalizedData = Boolean(qNorm) && normalizedSearchable.includes(qNorm);
+        if (!inRawData && !inNormalizedData) return false;
       }
       return true;
     });
@@ -2050,9 +2057,17 @@
       setStatus("Cache cleared", "");
     });
 
-    els.searchInput.addEventListener("input", () => {
+    const applySearch = () => {
       state.search = els.searchInput.value;
       renderReviewsList();
+    };
+    els.searchInput.addEventListener("input", applySearch);
+    els.searchInput.addEventListener("search", applySearch);
+    els.searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        applySearch();
+      }
     });
 
     els.reviewsList.addEventListener("click", (ev) => {
