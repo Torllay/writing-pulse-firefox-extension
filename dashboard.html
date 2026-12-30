@@ -77,6 +77,19 @@
           <span>Strict diff (include punctuation, casing, and line breaks)</span>
         </label>
       </div>
+      <section class="github-sync-panel" aria-label="GitHub synchronisation">
+        <div class="panel-header"><h3>GitHub data sync</h3><span class="muted">Optional</span></div>
+        <p class="muted">Sync reviews, statistics, settings and drafts through latest-sync.json in this repository. Your token stays in this Firefox installation and is never included in the sync file.</p>
+        <label class="field">
+          <span>GitHub Personal Access Token</span>
+          <input type="password" id="githubTokenInput" autocomplete="off" spellcheck="false" placeholder="github_pat_...">
+        </label>
+        <div class="settings-buttons">
+          <button type="button" class="btn btn-primary btn-sm" id="githubConnectBtn">Connect and sync</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="githubReloadBtn">Reload remote data</button>
+        </div>
+        <p class="diagnostics" id="githubStatus">Not connected.</p>
+      </section>
       <div class="settings-footer">
         <div class="settings-buttons">
           <button type="button" class="btn btn-primary btn-sm" id="saveSettingsBtn">Save settings</button>
@@ -226,6 +239,14 @@
           <p class="muted">Draft and preview Steam BBCode formatting before posting.</p>
         </div>
         <div class="playground-header-actions"><button type="button" class="btn btn-sm btn-ghost" id="playgroundReadingBtn" aria-pressed="false">Read full screen</button><button type="button" class="btn btn-sm btn-ghost" id="closePlaygroundBtn">Close</button></div>
+      </div>
+      <div class="draft-controls">
+        <label class="field draft-picker"><span>Saved reviews</span><select id="draftSelect"></select></label>
+        <button type="button" class="btn btn-sm btn-ghost" id="newDraftBtn">New draft</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="deleteDraftBtn">Delete draft</button>
+        <label class="field draft-title-field"><span>Review title</span><input id="draftTitleInput" type="text" placeholder="Untitled review"></label>
+        <label class="field draft-game-field"><span>Game</span><input id="draftGameInput" type="text" placeholder="Associate a game"></label>
+        <label class="field draft-status-field"><span>Status</span><select id="draftStatusSelect"><option value="draft">Draft</option><option value="ready">Ready to publish</option><option value="published">Published</option></select></label>
       </div>
       <div class="playground-toolbar" role="toolbar" aria-label="Steam formatting">
         <button type="button" class="btn btn-sm btn-ghost" data-insert="[h1]|[/h1]">H1</button>

@@ -33,7 +33,13 @@
     syncing: false,
     activeDiffItem: null,
     activeBackloggdRequestId: null,
-    backloggdFallbackTimer: null
+    backloggdFallbackTimer: null,
+    drafts: [],
+    currentDraftId: null,
+    githubFileSha: null,
+    githubSyncTimer: null,
+    githubSyncBusy: false,
+    githubSyncConflict: false
   };
 
   const els = {};
@@ -632,20 +638,194 @@
     return results;
   }
 
-  async function saveToStorage() {
-    await browser.storage.local.set({
-      rpSettings: state.settings,
-      rpSteamReviews: state.steamReviews,
-      rpBackloggdReviews: state.backloggdReviews,
-      rpAppNameCache: state.appNameCache,
-      rpLastUpdated: state.lastUpdated,
-      rpDiagnostics: state.diagnostics,
-      rpVoteSnapshot: state.voteSnapshot,
-      rpVoteChanges: state.voteChanges,
-      rpVoteHistory: state.voteHistory,
-      rpGuides: state.guides,
-      rpManualGuides: state.manualGuides
+  function buildSyncPayload() {
+    return {
+      schemaVersion: 1,
+      updatedAt: new Date().toISOString(),
+      settings: state.settings,
+      steamReviews: state.steamReviews,
+      backloggdReviews: state.backloggdReviews,
+      appNameCache: state.appNameCache,
+      lastUpdated: state.lastUpdated,
+      diagnostics: state.diagnostics,
+      voteSnapshot: state.voteSnapshot,
+      voteChanges: state.voteChanges,
+      voteHistory: state.voteHistory,
+      guides: state.guides,
+      manualGuides: state.manualGuides,
+      drafts: state.drafts
+    };
+  }
+
+  function applySyncPayload(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("The GitHub sync file is not a valid Writing Pulse data object.");
+    }
+    state.settings = Object.assign({}, DEFAULT_SETTINGS, payload.settings || {});
+    state.steamReviews = Array.isArray(payload.steamReviews) ? payload.steamReviews : [];
+    state.backloggdReviews = Array.isArray(payload.backloggdReviews) ? payload.backloggdReviews : [];
+    state.appNameCache = payload.appNameCache && typeof payload.appNameCache === "object" ? payload.appNameCache : {};
+    state.lastUpdated = payload.lastUpdated || null;
+    state.diagnostics = payload.diagnostics || null;
+    state.voteSnapshot = payload.voteSnapshot || buildVoteSnapshot(state.steamReviews, state.backloggdReviews, payload.guides || []);
+    state.voteChanges = Array.isArray(payload.voteChanges) ? payload.voteChanges : [];
+    state.voteHistory = Array.isArray(payload.voteHistory) ? payload.voteHistory.slice(-5) : [];
+    state.guides = Array.isArray(payload.guides) ? payload.guides : [];
+    state.manualGuides = Array.isArray(payload.manualGuides) ? payload.manualGuides : [];
+    state.drafts = Array.isArray(payload.drafts) ? payload.drafts : [];
+    state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(state.steamReviews, state.appNameCache);
+    if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
+    syncSettingsForm();
+  }
+
+  function encodeBase64Utf8(value) {
+    const bytes = new TextEncoder().encode(value);
+    let binary = "";
+    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+    return btoa(binary);
+  }
+
+  function decodeBase64Utf8(value) {
+    const binary = atob(String(value || "").replace(/\\s/g, ""));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+
+  async function getGitHubToken() {
+    const stored = await browser.storage.local.get("rpGitHubToken");
+    return stored.rpGitHubToken || "";
+  }
+
+  function githubApiHeaders(token) {
+    return {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + token,
+      "X-GitHub-Api-Version": "2022-11-28"
+    };
+  }
+
+  async function readGitHubSyncFile(token) {
+    const response = await fetch("https://api.github.com/repos/Torllay/writing-pulse-firefox-extension/contents/latest-sync.json", {
+      headers: githubApiHeaders(token),
+      cache: "no-store"
     });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error("GitHub read failed (" + response.status + "): " + (await response.text()).slice(0, 250));
+    const file = await response.json();
+    return { sha: file.sha, payload: JSON.parse(decodeBase64Utf8(file.content)) };
+  }
+
+  async function writeGitHubSyncFile(token, payload, sha) {
+    const body = {
+      message: "Update Writing Pulse data",
+      content: encodeBase64Utf8(JSON.stringify(payload, null, 2)),
+      branch: "main"
+    };
+    if (sha) body.sha = sha;
+    const response = await fetch("https://api.github.com/repos/Torllay/writing-pulse-firefox-extension/contents/latest-sync.json", {
+      method: "PUT",
+      headers: Object.assign({ "Content-Type": "application/json" }, githubApiHeaders(token)),
+      body: JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error("GitHub write failed (" + response.status + "): " + (await response.text()).slice(0, 250));
+    const result = await response.json();
+    state.githubFileSha = result.content && result.content.sha ? result.content.sha : null;
+    state.githubSyncConflict = false;
+    updateGitHubStatus("Synced " + new Date().toLocaleTimeString());
+    await browser.storage.local.remove([
+      "rpSettings","rpSteamReviews","rpBackloggdReviews","rpAppNameCache","rpLastUpdated",
+      "rpDiagnostics","rpVoteSnapshot","rpVoteChanges","rpVoteHistory","rpGuides","rpManualGuides"
+    ]);
+  }
+
+  function updateGitHubStatus(message, isError) {
+    if (!els.githubStatus) return;
+    els.githubStatus.textContent = message;
+    els.githubStatus.classList.toggle("is-over-limit", Boolean(isError));
+  }
+
+  async function syncToGitHubNow() {
+    if (state.githubSyncBusy || state.githubSyncConflict) return;
+    const token = await getGitHubToken();
+    if (!token) return;
+    state.githubSyncBusy = true;
+    try {
+      const remote = await readGitHubSyncFile(token);
+      if (remote && (!state.githubFileSha || remote.sha !== state.githubFileSha)) {
+        state.githubSyncConflict = true;
+        updateGitHubStatus("Conflict detected. Reload remote data before saving.", true);
+        showAlert("GitHub data changed in another browser. Your current changes have not been uploaded. Export a backup, then reload the remote copy from Settings.");
+        return;
+      }
+      await writeGitHubSyncFile(token, buildSyncPayload(), remote ? remote.sha : null);
+    } catch (error) {
+      updateGitHubStatus(error.message || "GitHub sync failed.", true);
+    } finally {
+      state.githubSyncBusy = false;
+    }
+  }
+
+  async function saveToStorage() {
+    const token = await getGitHubToken();
+    if (!token || state.githubSyncConflict) return;
+    if (state.githubSyncTimer) clearTimeout(state.githubSyncTimer);
+    state.githubSyncTimer = setTimeout(() => {
+      state.githubSyncTimer = null;
+      syncToGitHubNow();
+    }, 1400);
+    updateGitHubStatus("Changes waiting to sync...");
+  }
+
+  async function connectGitHub() {
+    const token = els.githubTokenInput.value.trim();
+    if (!token) {
+      showAlert("Enter a GitHub Personal Access Token first.");
+      return;
+    }
+    await browser.storage.local.set({ rpGitHubToken: token });
+    updateGitHubStatus("Connecting...");
+    try {
+      const remote = await readGitHubSyncFile(token);
+      if (remote) {
+        applySyncPayload(remote.payload);
+        state.githubFileSha = remote.sha;
+        renderAll();
+        renderDraftControls();
+        if (state.drafts.length) loadDraftIntoEditor(state.drafts[0].id);
+        updateGitHubStatus("Connected. Remote data loaded.");
+      } else {
+        state.githubFileSha = null;
+        await writeGitHubSyncFile(token, buildSyncPayload(), null);
+        renderAll();
+        updateGitHubStatus("Connected. Initial data uploaded.");
+      }
+      els.githubTokenInput.value = "";
+    } catch (error) {
+      updateGitHubStatus(error.message || "Connection failed.", true);
+      showAlert("GitHub connection failed. Check the token and its repository Contents read/write permission.");
+    }
+  }
+
+  async function reloadGitHubData() {
+    const token = await getGitHubToken();
+    if (!token) {
+      showAlert("Add and connect a GitHub token first.");
+      return;
+    }
+    try {
+      updateGitHubStatus("Downloading latest data...");
+      const remote = await readGitHubSyncFile(token);
+      if (!remote) throw new Error("latest-sync.json does not exist yet.");
+      applySyncPayload(remote.payload);
+      state.githubFileSha = remote.sha;
+      state.githubSyncConflict = false;
+      renderAll();
+      renderDraftControls();
+      if (state.drafts.length) loadDraftIntoEditor(state.drafts[0].id);
+      updateGitHubStatus("Remote data loaded.");
+    } catch (error) {
+      updateGitHubStatus(error.message || "Reload failed.", true);
+    }
   }
 
   async function loadFromStorage() {
@@ -667,7 +847,7 @@
     // Migrate the previous untouched default so existing installs get the new behavior too.
     if (data.rpSettings && Number(data.rpSettings.scoreTolerance) === 0.5) {
       state.settings.scoreTolerance = 1.0;
-      await browser.storage.local.set({ rpSettings: state.settings });
+      // Keep the migrated setting in memory until GitHub sync or JSON export.
     }
     const rawSteam = Array.isArray(data.rpSteamReviews) ? data.rpSteamReviews : [];
     state.backloggdReviews = Array.isArray(data.rpBackloggdReviews) ? data.rpBackloggdReviews : [];
@@ -686,11 +866,29 @@
     // Heal any placeholder Steam titles immediately on upgrade/launch and persist back
     state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(rawSteam, state.appNameCache);
     const healed = state.steamReviews.some((r, idx) => r !== rawSteam[idx]);
-    if (healed) {
-      await browser.storage.local.set({ rpSteamReviews: state.steamReviews });
-    }
+    // Cached titles are healed in memory. Review data is no longer persisted locally.
     if (!state.voteSnapshot) state.voteSnapshot = buildVoteSnapshot(state.steamReviews, state.backloggdReviews, state.guides);
     if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
+    const token = await getGitHubToken();
+    if (token) {
+      updateGitHubStatus("Loading GitHub data...");
+      try {
+        const remote = await readGitHubSyncFile(token);
+        if (remote) {
+          applySyncPayload(remote.payload);
+          state.githubFileSha = remote.sha;
+          updateGitHubStatus("Connected. Remote data loaded.");
+        } else {
+          state.githubFileSha = null;
+          await writeGitHubSyncFile(token, buildSyncPayload(), null);
+          updateGitHubStatus("Connected. Initial data uploaded.");
+        }
+      } catch (error) {
+        updateGitHubStatus(error.message || "GitHub load failed.", true);
+      }
+    } else {
+      updateGitHubStatus("Not connected. Use JSON import/export to keep data between sessions.");
+    }
     syncSettingsForm();
   }
 
@@ -1469,7 +1667,8 @@
       voteChanges: state.voteChanges,
       voteHistory: state.voteHistory,
       guides: state.guides,
-      manualGuides: state.manualGuides
+      manualGuides: state.manualGuides,
+      drafts: state.drafts
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1507,6 +1706,7 @@
         if (Array.isArray(parsed.voteHistory)) state.voteHistory = parsed.voteHistory.slice(-5);
         if (Array.isArray(parsed.guides)) state.guides = parsed.guides;
         if (Array.isArray(parsed.manualGuides)) state.manualGuides = parsed.manualGuides;
+        if (Array.isArray(parsed.drafts)) state.drafts = parsed.drafts;
         state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(state.steamReviews, state.appNameCache);
         if (!parsed.voteSnapshot) state.voteSnapshot = buildVoteSnapshot(state.steamReviews, state.backloggdReviews, state.guides);
         if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
@@ -1582,8 +1782,91 @@
     updatePlayground();
   }
 
+  function renderDraftControls() {
+    const selected = state.currentDraftId;
+    els.draftSelect.textContent = "";
+    state.drafts.forEach((draft) => {
+      const option = document.createElement("option");
+      option.value = draft.id;
+      option.textContent = draft.title || "Untitled review";
+      els.draftSelect.appendChild(option);
+    });
+    if (selected && state.drafts.some((draft) => draft.id === selected)) els.draftSelect.value = selected;
+    const active = state.drafts.find((draft) => draft.id === state.currentDraftId);
+    els.deleteDraftBtn.disabled = !active;
+    if (active) {
+      els.draftTitleInput.value = active.title || "";
+      els.draftGameInput.value = active.game || "";
+      els.draftStatusSelect.value = active.status || "draft";
+    }
+  }
+
+  function createDraft() {
+    const draft = {
+      id: "draft-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+      title: "Untitled review",
+      game: "",
+      text: "",
+      status: "draft",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    state.drafts.unshift(draft);
+    state.currentDraftId = draft.id;
+    renderDraftControls();
+    els.playgroundInput.value = "";
+    updatePlayground();
+    saveToStorage();
+    els.playgroundInput.focus();
+  }
+
+  function saveCurrentDraftFromEditor() {
+    let draft = state.drafts.find((item) => item.id === state.currentDraftId);
+    if (!draft) {
+      createDraft();
+      draft = state.drafts.find((item) => item.id === state.currentDraftId);
+    }
+    draft.title = els.draftTitleInput.value.trim() || "Untitled review";
+    draft.game = els.draftGameInput.value.trim();
+    draft.text = els.playgroundInput.value;
+    draft.status = els.draftStatusSelect.value;
+    draft.updatedAt = new Date().toISOString();
+    renderDraftControls();
+    saveToStorage();
+  }
+
+  function loadDraftIntoEditor(id) {
+    const draft = state.drafts.find((item) => item.id === id);
+    if (!draft) return;
+    state.currentDraftId = draft.id;
+    els.draftTitleInput.value = draft.title || "";
+    els.draftGameInput.value = draft.game || "";
+    els.draftStatusSelect.value = draft.status || "draft";
+    els.playgroundInput.value = draft.text || "";
+    updatePlayground();
+    renderDraftControls();
+  }
+
+  function deleteCurrentDraft() {
+    if (!state.currentDraftId) return;
+    state.drafts = state.drafts.filter((draft) => draft.id !== state.currentDraftId);
+    state.currentDraftId = state.drafts[0] ? state.drafts[0].id : null;
+    if (state.currentDraftId) loadDraftIntoEditor(state.currentDraftId);
+    else {
+      els.playgroundInput.value = "";
+      els.draftTitleInput.value = "";
+      els.draftGameInput.value = "";
+      updatePlayground();
+    }
+    renderDraftControls();
+    saveToStorage();
+  }
+
   function openPlayground() {
+    if (!state.currentDraftId && state.drafts.length) loadDraftIntoEditor(state.drafts[0].id);
+    else if (!state.currentDraftId) createDraft();
     els.playgroundModal.classList.remove("hidden");
+    renderDraftControls();
     updatePlayground();
     els.playgroundInput.focus();
   }
@@ -1599,6 +1882,7 @@
   }
 
   function closePlayground() {
+    saveCurrentDraftFromEditor();
     setPlaygroundReadingMode(false);
     els.playgroundModal.classList.add("hidden");
   }
@@ -1613,7 +1897,18 @@
     els.playgroundModal.addEventListener("click", (event) => {
       if (event.target === els.playgroundModal) closePlayground();
     });
-    els.playgroundInput.addEventListener("input", updatePlayground);
+    els.playgroundInput.addEventListener("input", () => {
+      updatePlayground();
+      saveCurrentDraftFromEditor();
+    });
+    els.draftSelect.addEventListener("change", () => loadDraftIntoEditor(els.draftSelect.value));
+    els.newDraftBtn.addEventListener("click", createDraft);
+    els.deleteDraftBtn.addEventListener("click", deleteCurrentDraft);
+    els.draftTitleInput.addEventListener("input", saveCurrentDraftFromEditor);
+    els.draftGameInput.addEventListener("input", saveCurrentDraftFromEditor);
+    els.draftStatusSelect.addEventListener("change", saveCurrentDraftFromEditor);
+    els.githubConnectBtn.addEventListener("click", connectGitHub);
+    els.githubReloadBtn.addEventListener("click", reloadGitHubData);
     els.playgroundModal.querySelectorAll("[data-insert]").forEach((button) => {
       button.addEventListener("click", () => insertPlaygroundTag(button.dataset.insert));
     });
@@ -1781,6 +2076,8 @@
     bindEvents();
     await loadFromStorage();
     renderAll();
+    renderDraftControls();
+    if (state.drafts.length) loadDraftIntoEditor(state.drafts[0].id);
 
     if (state.settings.autoRefreshOnLaunch) {
       refreshAll();
