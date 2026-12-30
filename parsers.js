@@ -1124,8 +1124,8 @@
         }
       }
 
-      // Prefer explicit scores written in each review. If Backloggd has no written score,
-      // use its half-star rating converted to /10 as the comparison reference.
+      // Only scores explicitly written in review text count as review votes.
+      // Backloggd's platform star rating remains separate and is never substituted for a written score.
       const steamScoreOutOfTen = extractExplicitReviewScore(st.text, sm.trailingVote);
       const backloggdScoreOutOfTen = bm ? extractExplicitReviewScore(bg.text, bm.trailingVote) : null;
       const backloggdStars = bg && bg.ratingOutOfTen !== null
@@ -1135,9 +1135,7 @@
       const scoreSource = steamScoreOutOfTen !== null
         ? "Steam review text"
         : (backloggdScoreOutOfTen !== null ? "Backloggd review text" : null);
-      const backloggdComparisonScoreOutOfTen = backloggdScoreOutOfTen !== null
-        ? backloggdScoreOutOfTen
-        : (backloggdStars !== null ? Number((backloggdStars * 2).toFixed(2)) : null);
+      const backloggdComparisonScoreOutOfTen = backloggdScoreOutOfTen;
       const scoreDelta = (steamScoreOutOfTen !== null && backloggdComparisonScoreOutOfTen !== null)
         ? Number(Math.abs(backloggdComparisonScoreOutOfTen - steamScoreOutOfTen).toFixed(2))
         : null;
@@ -1213,7 +1211,7 @@
         steamScoreOutOfTen: null,
         backloggdScoreOutOfTen: extractExplicitReviewScore(bg.text, bm.trailingVote),
         backloggdStars: bg.ratingOutOfTen !== null ? Number((bg.ratingOutOfTen / 2).toFixed(2)) : null,
-        backloggdComparisonScoreOutOfTen: bg.ratingOutOfTen !== null ? Number(bg.ratingOutOfTen.toFixed(2)) : null,
+        backloggdComparisonScoreOutOfTen: null,
         scoreDelta: null,
         scoreMismatch: false,
         steamVote: null,
