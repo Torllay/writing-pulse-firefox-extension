@@ -41,7 +41,8 @@
     githubSyncTimer: null,
     githubSyncBusy: false,
     githubSyncDirty: false,
-    githubSyncConflict: false
+    githubSyncConflict: false,
+    hasLocalSettings: false
   };
 
   const els = {};
@@ -848,7 +849,7 @@
     }, Number.isFinite(delay) ? delay : 3200);
   }
 
-  async function syncToGitHubNow() {
+  async function syncToGitHubNow(preferLocalSettings) {
     const token = await getGitHubToken();
     if (!token) {
       updateGitHubStatus("Not connected. Add a token to sync across browsers.", false);
@@ -869,7 +870,7 @@
         const localPayload = buildSyncPayload();
         const remote = await readGitHubSyncFile(token);
         const mergedPayload = remote
-          ? mergeSyncPayload(remote.payload, localPayload, true)
+          ? mergeSyncPayload(remote.payload, localPayload, preferLocalSettings !== false)
           : localPayload;
 
         try {
@@ -922,7 +923,7 @@
     updateGitHubStatus("Checking token and connecting...");
     await browser.storage.local.set({ rpGitHubToken: token });
     state.githubSyncDirty = true;
-    const success = await syncToGitHubNow();
+    const success = await syncToGitHubNow(state.hasLocalSettings);
     if (success) {
       els.githubTokenInput.value = "";
       els.githubTokenInput.placeholder = "Token saved in this Firefox profile";
@@ -973,6 +974,7 @@
       "rpGuides",
       "rpManualGuides"
     ]);
+    state.hasLocalSettings = Boolean(data.rpSettings && typeof data.rpSettings === "object");
     state.settings = Object.assign({}, DEFAULT_SETTINGS, data.rpSettings || {});
     // v1.0.19 changes the default alert boundary from a quarter-star to half a star.
     // Migrate the previous untouched default so existing installs get the new behavior too.
