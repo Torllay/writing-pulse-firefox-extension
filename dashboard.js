@@ -1208,11 +1208,13 @@
     const avgHelpful = steam.length > 0 ? totalHelpful / steam.length : 0;
     const avgBgLikes = bg.length > 0 ? totalBgLikes / bg.length : 0;
     const avgFunny = steam.length > 0 ? totalFunny / steam.length : 0;
-    els.statHelpfulMeta.textContent = "Steam 👍 avg " + avgHelpful.toFixed(1) +
-      " · Backloggd 👍 " + formatNumber(totalBgLikes) + ", avg " + avgBgLikes.toFixed(1);
+    els.statHelpfulMeta.textContent = avgHelpful.toFixed(1) + " avg per Steam review";
+
+    els.statBgLikes.textContent = formatNumber(totalBgLikes);
+    els.statBgLikesMeta.textContent = avgBgLikes.toFixed(1) + " avg per Backloggd review";
 
     els.statFunny.textContent = formatNumber(totalFunny);
-    els.statBgLikesMeta.textContent = "Steam 😂 avg " + avgFunny.toFixed(1) + " per review";
+    els.statFunnyMeta.textContent = avgFunny.toFixed(1) + " avg per Steam review";
     els.statAwards.textContent = formatNumber(totalAwards);
     els.statAwardsMeta.textContent = "Steam 🏆 avg " + avgAwards.toFixed(2) + " per review";
 
@@ -1636,9 +1638,13 @@
       });
       if (steamDbResp.ok) {
         const steamDbDoc = window.ReviewParsers.parseHtml(await steamDbResp.text());
-        const heading = steamDbDoc.querySelector("h1");
+        const heading = steamDbDoc.querySelector('h1[itemprop="name"]') || steamDbDoc.querySelector("h1");
         const headingTitle = isUsableTitle(heading && heading.textContent);
         if (headingTitle) return headingTitle;
+
+        const appName = steamDbDoc.querySelector(".app-name, [data-app-name]");
+        const appNameTitle = isUsableTitle(appName && (appName.getAttribute("data-app-name") || appName.textContent));
+        if (appNameTitle) return appNameTitle;
 
         const meta = steamDbDoc.querySelector('meta[property="og:title"]');
         const metaTitle = (meta && meta.getAttribute("content")) || steamDbDoc.title || "";
@@ -1682,10 +1688,12 @@
     }
 
     // Resolve official game names for any missing appId titles using Steam's public appdetails endpoint
+    // Re-check every unresolved App ID on every refresh. A stale cached title must
+    // never suppress the SteamDB fallback for an entry Steam could not resolve.
     const missingIds = Array.from(new Set(
       allReviews
-        .filter((r) => r.appId && (!r.titleResolved || window.ReviewParsers.isPlaceholderSteamTitle(r.title)) && (!state.appNameCache[r.appId] || window.ReviewParsers.isPlaceholderSteamTitle(state.appNameCache[r.appId])))
-        .map((r) => r.appId)
+        .filter((r) => r.appId && (!r.titleResolved || window.ReviewParsers.isPlaceholderSteamTitle(r.title)))
+        .map((r) => String(r.appId))
     ));
 
     if (missingIds.length > 0) {

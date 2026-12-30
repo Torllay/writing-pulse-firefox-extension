@@ -1,6 +1,6 @@
-# Writing Pulse (Firefox Extension v2.0.6)
+# Writing Pulse (Firefox Extension v2.0.7)
 
-Writing Pulse combines your Steam and Backloggd reviews, tracks engagement, Steam review awards and guide statistics, compares review wording, and provides the Writing Den, a Steam BBCode editor with saved drafts. Steam review award counts appear in a sortable trophy column. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
+Writing Pulse combines your Steam and Backloggd reviews, tracks engagement, Steam review awards and guide statistics, compares review wording, and provides the Writing Den, a Steam BBCode editor with saved drafts. Steam review award counts appear in a sortable trophy column. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it retries the unresolved ID and attempts the SteamDB App ID page as a fallback for demos and other non-standard entries.
 
 ## GitHub sync
 
@@ -31,3 +31,9 @@ Only numeric scores explicitly written in a Steam or Backloggd review count as r
 
 
 Version 2.0.6 adds Steam award totals and averages, Steam-branded award sorting, compact award counters in quick views, a dashboard tab icon, and a more reliable SteamDB title fallback.
+
+
+## v2.0.7
+- Compact dashboard statistics and split Steam helpful votes from Backloggd likes into separate counters, for eight total cards.
+- Re-check unresolved Steam App IDs on each refresh so cached titles cannot prevent another fallback attempt.
+- Improve SteamDB title extraction using additional page selectors.
