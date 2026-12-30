@@ -730,8 +730,12 @@
       settings: preferLocalSettings
         ? Object.assign({}, DEFAULT_SETTINGS, remote.settings || {}, local.settings || {})
         : Object.assign({}, DEFAULT_SETTINGS, local.settings || {}, remote.settings || {}),
-      steamReviews: mergeSyncRecords(remote.steamReviews, local.steamReviews, (item) => syncRecordKey(item, "steam"), "updatedIso"),
-      backloggdReviews: mergeSyncRecords(remote.backloggdReviews, local.backloggdReviews, (item) => syncRecordKey(item, "backloggd"), "updatedAt"),
+      steamReviews: localSnapshotIsNewer
+        ? mergeSyncRecords(remote.steamReviews, local.steamReviews, (item) => syncRecordKey(item, "steam"), "updatedIso")
+        : mergeSyncRecords(local.steamReviews, remote.steamReviews, (item) => syncRecordKey(item, "steam"), "updatedIso"),
+      backloggdReviews: localSnapshotIsNewer
+        ? mergeSyncRecords(remote.backloggdReviews, local.backloggdReviews, (item) => syncRecordKey(item, "backloggd"), "updatedAt")
+        : mergeSyncRecords(local.backloggdReviews, remote.backloggdReviews, (item) => syncRecordKey(item, "backloggd"), "updatedAt"),
       appNameCache: Object.assign({}, remote.appNameCache || {}, local.appNameCache || {}),
       lastUpdated: localSnapshotIsNewer ? (local.lastUpdated || remote.lastUpdated || null) : (remote.lastUpdated || local.lastUpdated || null),
       diagnostics: localSnapshotIsNewer ? (local.diagnostics || remote.diagnostics || null) : (remote.diagnostics || local.diagnostics || null),
@@ -812,7 +816,7 @@
   async function writeGitHubSyncFile(token, payload, sha) {
     const body = {
       message: "Update Writing Pulse data",
-      content: encodeBase64Utf8(JSON.stringify(payload, null, 2)),
+      content: encodeBase64Utf8(JSON.stringify(payload)),
       branch: "main"
     };
     if (sha) body.sha = sha;
@@ -1010,9 +1014,23 @@
         const remote = await readGitHubSyncFile(token);
         if (remote) {
           const mergedPayload = mergeSyncPayload(remote.payload, buildSyncPayload(), false);
+          const changedCollections = [
+            "steamReviews","backloggdReviews","appNameCache","voteHistory",
+            "guides","manualGuides","drafts","draftTombstones"
+          ];
+          const mergedHasLocalChanges = Number(remote.payload.schemaVersion || 1) < 2 ||
+            changedCollections.some((key) =>
+              JSON.stringify(mergedPayload[key] || []) !== JSON.stringify(remote.payload[key] || [])
+            );
           applySyncPayload(mergedPayload);
           state.githubFileSha = remote.sha;
-          updateGitHubStatus("Connected. Shared data loaded.");
+          if (mergedHasLocalChanges) {
+            state.githubSyncDirty = true;
+            scheduleGitHubSync(1200);
+            updateGitHubStatus("Connected. Local and shared data merged. Syncing updates...");
+          } else {
+            updateGitHubStatus("Connected. Shared data loaded.");
+          }
         } else {
           state.githubFileSha = null;
           await writeGitHubSyncFile(token, buildSyncPayload(), null);
