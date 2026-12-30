@@ -240,7 +240,8 @@ h2 {
 
 .settings-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 140px 180px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 140px minmax(210px, 230px);
+  align-items: end;
   gap: 12px;
 }
 
@@ -303,7 +304,7 @@ h2 {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -871,10 +872,11 @@ h2 {
 .compact-title-line .compact-link { max-width:100%; }
 .compact-title-line .source-links { gap:4px; }
 .compact-votes { display:flex; align-items:center; justify-content:flex-end; gap:7px; flex-shrink:0; }
-.compact-vote { min-width:54px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; padding:5px 7px; border:1px solid var(--border); border-radius:8px; background:rgba(255,255,255,.025); }
-.compact-vote-icon { font-size:15px; line-height:1.1; }
-.compact-vote-count { font-size:13px; line-height:1.2; color:var(--text); font-weight:700; font-variant-numeric:tabular-nums; }
+.compact-vote { min-width:42px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; padding:3px 5px; border:1px solid var(--border); border-radius:7px; background:rgba(255,255,255,.025); }
+.compact-vote-icon { font-size:13px; line-height:1.05; }
+.compact-vote-count { font-size:11px; line-height:1.15; color:var(--text); font-weight:700; font-variant-numeric:tabular-nums; }
 .vote-backloggd { border-color:rgba(186,222,252,.22); }
+.vote-steam-awards { border-color:rgba(220,190,110,.25); }
 .compact-diff { margin-left:3px; }
 .table-sort-button { appearance:none; border:0; background:transparent; color:inherit; font:inherit; display:inline-flex; align-items:center; justify-content:center; gap:4px; width:100%; min-width:0; cursor:pointer; padding:2px 0; text-transform:inherit; letter-spacing:inherit; }
 .table-sort-button:hover { color:var(--text); }
@@ -890,7 +892,7 @@ h2 {
 .recommendation-icon.is-not-recommended { color:#ed6262; }
 @media (max-width: 700px) {
   .compact-votes { gap:4px; }
-  .compact-vote { min-width:45px; padding:4px 5px; }
+  .compact-vote { min-width:40px; padding:3px 4px; }
   .compact-vote-count { font-size:12px; }
 }
 
