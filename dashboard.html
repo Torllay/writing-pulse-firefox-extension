@@ -25,6 +25,7 @@
         <span class="status-pill" id="statusPill">Ready</span>
         <button type="button" class="btn btn-primary" id="refreshBtn">Refresh</button>
         <button type="button" class="btn btn-ghost" id="playgroundBtn" aria-haspopup="dialog">▤ Review playground</button>
+        <button type="button" class="btn btn-ghost" id="githubSettingsBtn" aria-label="Open GitHub sync settings">GitHub Sync</button>
         <button type="button" class="btn btn-ghost" id="settingsBtn" aria-expanded="false">Settings</button>
       </div>
     </div>
@@ -41,6 +42,21 @@
         <h2>Profile and sync settings</h2>
         <button type="button" class="btn btn-sm btn-ghost" id="closeSettingsBtn">Close</button>
       </div>
+      <section class="github-sync-panel" id="githubSyncPanel" aria-label="GitHub synchronisation">
+        <div class="panel-header"><h3>GitHub data sync</h3><span class="muted">Optional cloud sync</span></div>
+        <p class="muted">Connect this Firefox installation to your shared Writing Pulse data. Your fine-grained GitHub token is saved only in this Firefox profile. It is never included in latest-sync.json.</p>
+        <label class="field github-token-field">
+          <span>GitHub Personal Access Token</span>
+          <input type="password" id="githubTokenInput" autocomplete="new-password" spellcheck="false" placeholder="Paste your github_pat_... token">
+        </label>
+        <div class="settings-buttons github-sync-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="githubConnectBtn">Save token and connect</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="githubSyncNowBtn">Sync now</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="githubReloadBtn">Merge latest remote data</button>
+          <button type="button" class="btn btn-danger btn-sm" id="githubDisconnectBtn">Forget token</button>
+        </div>
+        <p class="diagnostics" id="githubStatus">Not connected. Add a token to enable sync across browsers.</p>
+      </section>
       <div class="settings-grid">
         <label class="field">
           <span>Steam reviews URL</span>
@@ -77,19 +93,6 @@
           <span>Strict diff (include punctuation, casing, and line breaks)</span>
         </label>
       </div>
-      <section class="github-sync-panel" aria-label="GitHub synchronisation">
-        <div class="panel-header"><h3>GitHub data sync</h3><span class="muted">Optional</span></div>
-        <p class="muted">Sync reviews, statistics, settings and drafts through latest-sync.json in this repository. Your token stays in this Firefox installation and is never included in the sync file.</p>
-        <label class="field">
-          <span>GitHub Personal Access Token</span>
-          <input type="password" id="githubTokenInput" autocomplete="off" spellcheck="false" placeholder="github_pat_...">
-        </label>
-        <div class="settings-buttons">
-          <button type="button" class="btn btn-primary btn-sm" id="githubConnectBtn">Connect and sync</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="githubReloadBtn">Reload remote data</button>
-        </div>
-        <p class="diagnostics" id="githubStatus">Not connected.</p>
-      </section>
       <div class="settings-footer">
         <div class="settings-buttons">
           <button type="button" class="btn btn-primary btn-sm" id="saveSettingsBtn">Save settings</button>

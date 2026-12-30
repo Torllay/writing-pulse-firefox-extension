@@ -1046,3 +1046,8 @@ h2 {
 @media (max-width: 560px) {
   .draft-controls { grid-template-columns: 1fr; }
 }
+
+.github-token-field { width: 100%; max-width: 640px !important; }
+.github-token-field input { min-height: 38px; }
+.github-sync-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.github-sync-panel .diagnostics { margin: 0; }

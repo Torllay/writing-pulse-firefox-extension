@@ -35,11 +35,14 @@
     activeBackloggdRequestId: null,
     backloggdFallbackTimer: null,
     drafts: [],
+    draftTombstones: [],
     currentDraftId: null,
     githubFileSha: null,
     githubSyncTimer: null,
     githubSyncBusy: false,
-    githubSyncConflict: false
+    githubSyncDirty: false,
+    githubSyncConflict: false,
+    hasLocalSettings: false
   };
 
   const els = {};
@@ -657,7 +660,7 @@
 
   function buildSyncPayload() {
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       updatedAt: new Date().toISOString(),
       settings: state.settings,
       steamReviews: state.steamReviews,
@@ -670,7 +673,79 @@
       voteHistory: state.voteHistory,
       guides: state.guides,
       manualGuides: state.manualGuides,
-      drafts: state.drafts
+      drafts: state.drafts,
+      draftTombstones: state.draftTombstones
+    };
+  }
+
+  function syncRecordKey(record, source) {
+    if (!record || typeof record !== "object") return "";
+    if (source === "steam" || source === "backloggd") {
+      const url = String(record.reviewUrl || record.gameUrl || "").trim();
+      if (url) return source + "|" + url.split("#")[0].replace(/\/+$/, "").toLowerCase();
+      return source + "|" + String(record.appId || "") + "|" +
+        String(record.postedIso || record.title || record.rawTitle || "") + "|" + String(record.text || "");
+    }
+    return String(record.id || record.url || record.timestamp || "");
+  }
+
+  function mergeSyncRecords(remoteItems, localItems, keyFor, timestampField) {
+    const merged = new Map();
+    const add = (record, preferOnTie) => {
+      if (!record || typeof record !== "object") return;
+      const key = keyFor(record);
+      if (!key) return;
+      const previous = merged.get(key);
+      if (!previous) {
+        merged.set(key, record);
+        return;
+      }
+      const previousTime = Date.parse(previous[timestampField] || previous.updatedAt || previous.updatedIso || previous.lastCheckedAt || previous.postedIso || previous.timestamp || "") || 0;
+      const nextTime = Date.parse(record[timestampField] || record.updatedAt || record.updatedIso || record.lastCheckedAt || record.postedIso || record.timestamp || "") || 0;
+      if (nextTime > previousTime || (nextTime === previousTime && preferOnTie)) merged.set(key, record);
+    };
+    (Array.isArray(remoteItems) ? remoteItems : []).forEach((item) => add(item, false));
+    (Array.isArray(localItems) ? localItems : []).forEach((item) => add(item, true));
+    return Array.from(merged.values());
+  }
+
+  function mergeSyncPayload(remotePayload, localPayload, preferLocalSettings) {
+    const remote = remotePayload && typeof remotePayload === "object" ? remotePayload : {};
+    const local = localPayload && typeof localPayload === "object" ? localPayload : {};
+    const remoteLast = Date.parse(remote.lastUpdated || "") || 0;
+    const localLast = Date.parse(local.lastUpdated || "") || 0;
+    const localSnapshotIsNewer = localLast >= remoteLast;
+    const tombstones = mergeSyncRecords(remote.draftTombstones, local.draftTombstones, (item) => String(item.id || ""), "deletedAt");
+    const tombstoneById = new Map(tombstones.map((item) => [String(item.id), item]));
+    const drafts = mergeSyncRecords(remote.drafts, local.drafts, (item) => String(item.id || ""), "updatedAt")
+      .filter((draft) => {
+        const tombstone = tombstoneById.get(String(draft.id));
+        if (!tombstone) return true;
+        return (Date.parse(draft.updatedAt || draft.createdAt || "") || 0) > (Date.parse(tombstone.deletedAt || "") || 0);
+      });
+
+    return {
+      schemaVersion: 2,
+      updatedAt: new Date().toISOString(),
+      settings: preferLocalSettings
+        ? Object.assign({}, DEFAULT_SETTINGS, remote.settings || {}, local.settings || {})
+        : Object.assign({}, DEFAULT_SETTINGS, local.settings || {}, remote.settings || {}),
+      steamReviews: localSnapshotIsNewer
+        ? mergeSyncRecords(remote.steamReviews, local.steamReviews, (item) => syncRecordKey(item, "steam"), "updatedIso")
+        : mergeSyncRecords(local.steamReviews, remote.steamReviews, (item) => syncRecordKey(item, "steam"), "updatedIso"),
+      backloggdReviews: localSnapshotIsNewer
+        ? mergeSyncRecords(remote.backloggdReviews, local.backloggdReviews, (item) => syncRecordKey(item, "backloggd"), "updatedAt")
+        : mergeSyncRecords(local.backloggdReviews, remote.backloggdReviews, (item) => syncRecordKey(item, "backloggd"), "updatedAt"),
+      appNameCache: Object.assign({}, remote.appNameCache || {}, local.appNameCache || {}),
+      lastUpdated: localSnapshotIsNewer ? (local.lastUpdated || remote.lastUpdated || null) : (remote.lastUpdated || local.lastUpdated || null),
+      diagnostics: localSnapshotIsNewer ? (local.diagnostics || remote.diagnostics || null) : (remote.diagnostics || local.diagnostics || null),
+      voteSnapshot: localSnapshotIsNewer ? (local.voteSnapshot || remote.voteSnapshot || null) : (remote.voteSnapshot || local.voteSnapshot || null),
+      voteChanges: localSnapshotIsNewer ? (local.voteChanges || remote.voteChanges || []) : (remote.voteChanges || local.voteChanges || []),
+      voteHistory: mergeSyncRecords(remote.voteHistory, local.voteHistory, (item) => String(item.id || item.timestamp || ""), "timestamp").slice(-5),
+      guides: mergeSyncRecords(remote.guides, local.guides, (item) => String(item.id || ""), "lastCheckedAt"),
+      manualGuides: mergeSyncRecords(remote.manualGuides, local.manualGuides, (item) => String(item.id || ""), "updatedAt"),
+      drafts,
+      draftTombstones: tombstones
     };
   }
 
@@ -690,6 +765,7 @@
     state.guides = Array.isArray(payload.guides) ? payload.guides : [];
     state.manualGuides = Array.isArray(payload.manualGuides) ? payload.manualGuides : [];
     state.drafts = Array.isArray(payload.drafts) ? payload.drafts : [];
+    state.draftTombstones = Array.isArray(payload.draftTombstones) ? payload.draftTombstones : [];
     state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(state.steamReviews, state.appNameCache);
     if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
     syncSettingsForm();
@@ -727,15 +803,20 @@
       cache: "no-store"
     });
     if (response.status === 404) return null;
-    if (!response.ok) throw new Error("GitHub read failed (" + response.status + "): " + (await response.text()).slice(0, 250));
+    if (!response.ok) {
+      const error = new Error("GitHub read failed (" + response.status + "): " + (await response.text()).slice(0, 250));
+      error.status = response.status;
+      throw error;
+    }
     const file = await response.json();
+    if (!file.content) throw new Error("The GitHub sync file has no readable content. Check that latest-sync.json is below GitHub's 1 MB Contents API limit.");
     return { sha: file.sha, payload: JSON.parse(decodeBase64Utf8(file.content)) };
   }
 
   async function writeGitHubSyncFile(token, payload, sha) {
     const body = {
       message: "Update Writing Pulse data",
-      content: encodeBase64Utf8(JSON.stringify(payload, null, 2)),
+      content: encodeBase64Utf8(JSON.stringify(payload)),
       branch: "main"
     };
     if (sha) body.sha = sha;
@@ -744,11 +825,14 @@
       headers: Object.assign({ "Content-Type": "application/json" }, githubApiHeaders(token)),
       body: JSON.stringify(body)
     });
-    if (!response.ok) throw new Error("GitHub write failed (" + response.status + "): " + (await response.text()).slice(0, 250));
+    if (!response.ok) {
+      const error = new Error("GitHub write failed (" + response.status + "): " + (await response.text()).slice(0, 250));
+      error.status = response.status;
+      throw error;
+    }
     const result = await response.json();
     state.githubFileSha = result.content && result.content.sha ? result.content.sha : null;
     state.githubSyncConflict = false;
-    updateGitHubStatus("Synced " + new Date().toLocaleTimeString());
     await browser.storage.local.remove([
       "rpSettings","rpSteamReviews","rpBackloggdReviews","rpAppNameCache","rpLastUpdated",
       "rpDiagnostics","rpVoteSnapshot","rpVoteChanges","rpVoteHistory","rpGuides","rpManualGuides"
@@ -761,88 +845,123 @@
     els.githubStatus.classList.toggle("is-over-limit", Boolean(isError));
   }
 
-  async function syncToGitHubNow() {
-    if (state.githubSyncBusy || state.githubSyncConflict) return;
-    const token = await getGitHubToken();
-    if (!token) return;
-    state.githubSyncBusy = true;
-    try {
-      const remote = await readGitHubSyncFile(token);
-      if (remote && (!state.githubFileSha || remote.sha !== state.githubFileSha)) {
-        state.githubSyncConflict = true;
-        updateGitHubStatus("Conflict detected. Reload remote data before saving.", true);
-        showAlert("GitHub data changed in another browser. Your current changes have not been uploaded. Export a backup, then reload the remote copy from Settings.");
-        return;
-      }
-      await writeGitHubSyncFile(token, buildSyncPayload(), remote ? remote.sha : null);
-    } catch (error) {
-      updateGitHubStatus(error.message || "GitHub sync failed.", true);
-    } finally {
-      state.githubSyncBusy = false;
-    }
-  }
-
-  async function saveToStorage() {
-    const token = await getGitHubToken();
-    if (!token || state.githubSyncConflict) return;
+  function scheduleGitHubSync(delay) {
     if (state.githubSyncTimer) clearTimeout(state.githubSyncTimer);
     state.githubSyncTimer = setTimeout(() => {
       state.githubSyncTimer = null;
       syncToGitHubNow();
-    }, 1400);
-    updateGitHubStatus("Changes waiting to sync...");
+    }, Number.isFinite(delay) ? delay : 3200);
+  }
+
+  async function syncToGitHubNow(preferLocalSettings) {
+    const token = await getGitHubToken();
+    if (!token) {
+      updateGitHubStatus("Not connected. Add a token to sync across browsers.", false);
+      return false;
+    }
+    if (state.githubSyncBusy) {
+      state.githubSyncDirty = true;
+      scheduleGitHubSync(1600);
+      return false;
+    }
+
+    state.githubSyncBusy = true;
+    state.githubSyncDirty = false;
+    let success = false;
+    let retryCount = 0;
+    try {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const localPayload = buildSyncPayload();
+        const remote = await readGitHubSyncFile(token);
+        const mergedPayload = remote
+          ? mergeSyncPayload(remote.payload, localPayload, preferLocalSettings !== false)
+          : localPayload;
+
+        try {
+          await writeGitHubSyncFile(token, mergedPayload, remote ? remote.sha : null);
+          success = true;
+          if (!state.githubSyncDirty) {
+            applySyncPayload(mergedPayload);
+            renderAll();
+            renderDraftControls();
+          }
+          updateGitHubStatus(
+            "Synced " + new Date().toLocaleTimeString() +
+            (retryCount ? ". Changes from another browser were merged." : ".")
+          );
+          break;
+        } catch (error) {
+          if ((error.status === 409 || error.status === 422) && attempt < 3) {
+            retryCount += 1;
+            updateGitHubStatus("Another browser saved changes. Merging and retrying...");
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (!success) throw new Error("GitHub changed repeatedly while syncing. Please press Sync now again.");
+    } catch (error) {
+      updateGitHubStatus(error.message || "GitHub sync failed.", true);
+    } finally {
+      state.githubSyncBusy = false;
+      if (state.githubSyncDirty) scheduleGitHubSync(1200);
+    }
+    return success;
+  }
+
+  async function saveToStorage() {
+    const token = await getGitHubToken();
+    if (!token) return;
+    state.githubSyncDirty = true;
+    scheduleGitHubSync(3200);
+    updateGitHubStatus("Changes queued. Syncing automatically...");
   }
 
   async function connectGitHub() {
     const token = els.githubTokenInput.value.trim();
     if (!token) {
-      showAlert("Enter a GitHub Personal Access Token first.");
+      updateGitHubStatus("Paste your fine-grained GitHub token first.", true);
+      els.githubTokenInput.focus();
       return;
     }
+    updateGitHubStatus("Checking token and connecting...");
     await browser.storage.local.set({ rpGitHubToken: token });
-    updateGitHubStatus("Connecting...");
-    try {
-      const remote = await readGitHubSyncFile(token);
-      if (remote) {
-        applySyncPayload(remote.payload);
-        state.githubFileSha = remote.sha;
-        renderAll();
-        renderDraftControls();
-        if (state.drafts.length) loadDraftIntoEditor(state.drafts[0].id);
-        updateGitHubStatus("Connected. Remote data loaded.");
-      } else {
-        state.githubFileSha = null;
-        await writeGitHubSyncFile(token, buildSyncPayload(), null);
-        renderAll();
-        updateGitHubStatus("Connected. Initial data uploaded.");
-      }
+    state.githubSyncDirty = true;
+    const success = await syncToGitHubNow(state.hasLocalSettings);
+    if (success) {
       els.githubTokenInput.value = "";
-    } catch (error) {
-      updateGitHubStatus(error.message || "Connection failed.", true);
-      showAlert("GitHub connection failed. Check the token and its repository Contents read/write permission.");
+      els.githubTokenInput.placeholder = "Token saved in this Firefox profile";
+      updateGitHubStatus("Connected. Token saved in this Firefox profile. " + new Date().toLocaleTimeString());
+    } else {
+      await browser.storage.local.remove("rpGitHubToken");
+      els.githubTokenInput.placeholder = "Paste your github_pat_... token";
+      showAlert("GitHub connection did not complete. Check the status message and confirm the token has Contents read and write permission for Torllay/writing-pulse-firefox-extension.");
     }
   }
 
   async function reloadGitHubData() {
     const token = await getGitHubToken();
     if (!token) {
-      showAlert("Add and connect a GitHub token first.");
+      updateGitHubStatus("No token saved. Paste one above first.", true);
+      els.githubTokenInput.focus();
       return;
     }
-    try {
-      updateGitHubStatus("Downloading latest data...");
-      const remote = await readGitHubSyncFile(token);
-      if (!remote) throw new Error("latest-sync.json does not exist yet.");
-      applySyncPayload(remote.payload);
-      state.githubFileSha = remote.sha;
-      state.githubSyncConflict = false;
-      renderAll();
-      renderDraftControls();
-      if (state.drafts.length) loadDraftIntoEditor(state.drafts[0].id);
-      updateGitHubStatus("Remote data loaded.");
-    } catch (error) {
-      updateGitHubStatus(error.message || "Reload failed.", true);
-    }
+    state.githubSyncDirty = true;
+    updateGitHubStatus("Merging latest remote data with this browser...");
+    const success = await syncToGitHubNow();
+    if (success) updateGitHubStatus("Latest remote data merged and synced.");
+  }
+
+  async function disconnectGitHub() {
+    if (state.githubSyncTimer) clearTimeout(state.githubSyncTimer);
+    state.githubSyncTimer = null;
+    state.githubSyncDirty = false;
+    await browser.storage.local.remove("rpGitHubToken");
+    state.githubFileSha = null;
+    state.githubSyncConflict = false;
+    els.githubTokenInput.value = "";
+    els.githubTokenInput.placeholder = "Paste your github_pat_... token";
+    updateGitHubStatus("Disconnected. JSON import and export remain available.");
   }
 
   async function loadFromStorage() {
@@ -859,6 +978,7 @@
       "rpGuides",
       "rpManualGuides"
     ]);
+    state.hasLocalSettings = Boolean(data.rpSettings && typeof data.rpSettings === "object");
     state.settings = Object.assign({}, DEFAULT_SETTINGS, data.rpSettings || {});
     // v1.0.19 changes the default alert boundary from a quarter-star to half a star.
     // Migrate the previous untouched default so existing installs get the new behavior too.
@@ -888,23 +1008,40 @@
     if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
     const token = await getGitHubToken();
     if (token) {
+      els.githubTokenInput.placeholder = "Token saved in this Firefox profile";
       updateGitHubStatus("Loading GitHub data...");
       try {
         const remote = await readGitHubSyncFile(token);
         if (remote) {
-          applySyncPayload(remote.payload);
+          const mergedPayload = mergeSyncPayload(remote.payload, buildSyncPayload(), false);
+          const changedCollections = [
+            "steamReviews","backloggdReviews","appNameCache","voteHistory",
+            "guides","manualGuides","drafts","draftTombstones"
+          ];
+          const mergedHasLocalChanges = Number(remote.payload.schemaVersion || 1) < 2 ||
+            changedCollections.some((key) =>
+              JSON.stringify(mergedPayload[key] || []) !== JSON.stringify(remote.payload[key] || [])
+            );
+          applySyncPayload(mergedPayload);
           state.githubFileSha = remote.sha;
-          updateGitHubStatus("Connected. Remote data loaded.");
+          if (mergedHasLocalChanges) {
+            state.githubSyncDirty = true;
+            scheduleGitHubSync(1200);
+            updateGitHubStatus("Connected. Local and shared data merged. Syncing updates...");
+          } else {
+            updateGitHubStatus("Connected. Shared data loaded.");
+          }
         } else {
           state.githubFileSha = null;
           await writeGitHubSyncFile(token, buildSyncPayload(), null);
-          updateGitHubStatus("Connected. Initial data uploaded.");
+          updateGitHubStatus("Connected. Initial shared data created.");
         }
       } catch (error) {
         updateGitHubStatus(error.message || "GitHub load failed.", true);
       }
     } else {
-      updateGitHubStatus("Not connected. Use JSON import/export to keep data between sessions.");
+      els.githubTokenInput.placeholder = "Paste your github_pat_... token";
+      updateGitHubStatus("Not connected. JSON import and export are available without a token.");
     }
     syncSettingsForm();
   }
@@ -1712,7 +1849,8 @@
       voteHistory: state.voteHistory,
       guides: state.guides,
       manualGuides: state.manualGuides,
-      drafts: state.drafts
+      drafts: state.drafts,
+      draftTombstones: state.draftTombstones
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1751,6 +1889,7 @@
         if (Array.isArray(parsed.guides)) state.guides = parsed.guides;
         if (Array.isArray(parsed.manualGuides)) state.manualGuides = parsed.manualGuides;
         if (Array.isArray(parsed.drafts)) state.drafts = parsed.drafts;
+        if (Array.isArray(parsed.draftTombstones)) state.draftTombstones = parsed.draftTombstones;
         state.steamReviews = window.ReviewParsers.applyCachedSteamTitles(state.steamReviews, state.appNameCache);
         if (!parsed.voteSnapshot) state.voteSnapshot = buildVoteSnapshot(state.steamReviews, state.backloggdReviews, state.guides);
         if (!state.voteSnapshot.guides) state.voteSnapshot.guides = buildVoteSnapshot([], [], state.guides).guides;
@@ -1893,7 +2032,12 @@
 
   function deleteCurrentDraft() {
     if (!state.currentDraftId) return;
-    state.drafts = state.drafts.filter((draft) => draft.id !== state.currentDraftId);
+    const deletedId = state.currentDraftId;
+    state.drafts = state.drafts.filter((draft) => draft.id !== deletedId);
+    state.draftTombstones = mergeSyncRecords(state.draftTombstones, [{
+      id: deletedId,
+      deletedAt: new Date().toISOString()
+    }], (item) => String(item.id || ""), "deletedAt");
     state.currentDraftId = state.drafts[0] ? state.drafts[0].id : null;
     if (state.currentDraftId) loadDraftIntoEditor(state.currentDraftId);
     else {
@@ -1952,7 +2096,13 @@
     els.draftGameInput.addEventListener("input", saveCurrentDraftFromEditor);
     els.draftStatusSelect.addEventListener("change", saveCurrentDraftFromEditor);
     els.githubConnectBtn.addEventListener("click", connectGitHub);
+    els.githubSyncNowBtn.addEventListener("click", async () => {
+      state.githubSyncDirty = true;
+      updateGitHubStatus("Syncing now...");
+      await syncToGitHubNow();
+    });
     els.githubReloadBtn.addEventListener("click", reloadGitHubData);
+    els.githubDisconnectBtn.addEventListener("click", disconnectGitHub);
     els.playgroundModal.querySelectorAll("[data-insert]").forEach((button) => {
       button.addEventListener("click", () => insertPlaygroundTag(button.dataset.insert));
     });
@@ -1989,10 +2139,19 @@
       if (event.key === "Enter") els.addGuideBtn.click();
     });
 
+    const openSettings = (focusGitHub) => {
+      els.settingsPanel.classList.remove("hidden");
+      els.settingsBtn.setAttribute("aria-expanded", "true");
+      if (focusGitHub) {
+        els.githubSyncPanel.scrollIntoView({ behavior: "smooth", block: "center" });
+        els.githubTokenInput.focus({ preventScroll: true });
+      }
+    };
     els.settingsBtn.addEventListener("click", () => {
       const open = els.settingsPanel.classList.toggle("hidden") === false;
       els.settingsBtn.setAttribute("aria-expanded", String(open));
     });
+    els.githubSettingsBtn.addEventListener("click", () => openSettings(true));
 
     els.closeSettingsBtn.addEventListener("click", () => {
       els.settingsPanel.classList.add("hidden");
