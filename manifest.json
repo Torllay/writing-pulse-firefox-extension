@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Writing Pulse",
-  "version": "1.0.22",
-  "description": "Local Firefox writing dashboard syncing Steam and Backloggd reviews, comparing written scores, and providing a Steam-style review playground with full-screen reading mode and an 8,000-character counter.",
+  "version": "2.0.0",
+  "description": "Writing Pulse review dashboard with optional GitHub data sync and persistent review drafts.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -33,7 +33,9 @@
     "https://api.steampowered.com/*",
     "https://store.steampowered.com/*",
     "https://backloggd.com/*",
-    "https://www.backloggd.com/*"
+    "https://www.backloggd.com/*",
+    "https://api.github.com/*",
+    "https://steamdb.info/*"
   ],
   "background": {
     "scripts": [

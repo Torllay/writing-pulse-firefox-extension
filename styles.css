@@ -1007,3 +1007,42 @@ h2 {
   #playgroundInput, .steam-preview { min-height:280px; }
   .playground-footer, .playground-count-row { align-items:flex-start; flex-direction:column; }
 }
+
+
+/* GitHub sync and saved review drafts */
+.github-sync-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.github-sync-panel .field { max-width: 520px; }
+.github-sync-panel input { width: 100%; }
+.draft-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) auto auto minmax(150px, 1fr) minmax(150px, 1fr) 150px;
+  align-items: end;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.draft-controls .field { min-width: 0; }
+.draft-controls input, .draft-controls select {
+  width: 100%;
+  min-width: 0;
+  background: #141414;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .draft-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .draft-controls { grid-template-columns: 1fr; }
+}
