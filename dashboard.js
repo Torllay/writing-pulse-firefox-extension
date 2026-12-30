@@ -1378,6 +1378,32 @@
         return cleaned;
       }
     }
+    // Steam's public endpoints can omit demos and other non-standard app entries.
+    // SteamDB indexes those App IDs directly, so use it as the final title lookup.
+    try {
+      const steamDbResp = await fetch("https://steamdb.info/app/" + encodeURIComponent(appId) + "/", {
+        credentials: "omit",
+        cache: "no-store"
+      });
+      if (steamDbResp.ok) {
+        const steamDbDoc = window.ReviewParsers.parseHtml(await steamDbResp.text());
+        const heading = steamDbDoc.querySelector(".pagehead h1, .app-header h1, h1");
+        const headingTitle = heading && heading.textContent ? heading.textContent.trim() : "";
+        if (headingTitle && !window.ReviewParsers.isPlaceholderSteamTitle(headingTitle)) {
+          return headingTitle;
+        }
+
+        const pageTitle = (steamDbDoc.title || "").trim()
+          .replace(/\\s*[·|]\\s*SteamDB\\s*$/i, "")
+          .replace(/\\s*-\\s*SteamDB\\s*$/i, "")
+          .trim();
+        if (pageTitle && !window.ReviewParsers.isPlaceholderSteamTitle(pageTitle)) {
+          return pageTitle;
+        }
+      }
+    } catch (_err) {
+      // SteamDB is a fallback only. Keep the unresolved App ID if it is unavailable.
+    }
     return "";
   }
 

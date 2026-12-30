@@ -34,7 +34,8 @@
     "https://store.steampowered.com/*",
     "https://backloggd.com/*",
     "https://www.backloggd.com/*",
-    "https://api.github.com/*"
+    "https://api.github.com/*",
+    "https://steamdb.info/*"
   ],
   "background": {
     "scripts": [
