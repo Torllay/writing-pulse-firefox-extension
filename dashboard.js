@@ -45,15 +45,32 @@
   const els = {};
   const reviewSearchCache = new WeakMap();
 
-  function getReviewSearchIndex(review) {
-    if (!review || typeof review !== "object") return { raw: "", normalized: "" };
-    if (reviewSearchCache.has(review)) return reviewSearchCache.get(review);
-    const titles = [review.title, review.rawTitle || ""].filter(Boolean);
-    const index = {
-      raw: [review.title, review.rawTitle || "", review.appId, review.reviewUrl, review.text, review.edition, review.editionHint].join(" ").toLowerCase(),
-      normalized: titles.map(window.ReviewParsers.normalizeTitleKey).join(" ")
-    };
-    reviewSearchCache.set(review, index);
+  function getMergedSearchIndex(item) {
+    if (!item || typeof item !== "object") return { raw: "", normalized: "" };
+    if (reviewSearchCache.has(item)) return reviewSearchCache.get(item);
+
+    const reviews = [item.steam, item.backloggd, ...(item.backloggdAlternates || [])].filter(Boolean);
+    const values = [item.title, item.id, item.appId, item.status, item.matchMethod];
+    reviews.forEach((review) => {
+      values.push(
+        review.title,
+        review.rawTitle,
+        review.appId,
+        review.reviewUrl,
+        review.gameUrl,
+        review.text,
+        review.edition,
+        review.editionHint
+      );
+    });
+
+    const raw = values.filter((value) => value !== null && value !== undefined)
+      .map((value) => String(value))
+      .join(" ")
+      .toLowerCase();
+    const normalized = window.ReviewParsers.normalizeTitleKey(raw);
+    const index = { raw, normalized };
+    reviewSearchCache.set(item, index);
     return index;
   }
 
@@ -1097,8 +1114,9 @@
       if (state.filter === "edition" && (!item.editionInfo || (!item.editionInfo.backloggdEdition && !item.editionInfo.steamEdition))) return false;
 
       if (qRaw) {
-        const inTitleNorm = Boolean(qNorm) && item.searchNorm.includes(qNorm);
-        if (!item.searchRaw.includes(qRaw) && !inTitleNorm) return false;
+        const searchIndex = getMergedSearchIndex(item);
+        const inNormalizedText = Boolean(qNorm) && searchIndex.normalized.includes(qNorm);
+        if (!searchIndex.raw.includes(qRaw) && !inNormalizedText) return false;
       }
       return true;
     });
@@ -2050,9 +2068,18 @@
       setStatus("Cache cleared", "");
     });
 
-    els.searchInput.addEventListener("input", () => {
+    const applySearch = () => {
       state.search = els.searchInput.value;
       renderReviewsList();
+    };
+    els.searchInput.addEventListener("input", applySearch);
+    els.searchInput.addEventListener("change", applySearch);
+    els.searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        applySearch();
+        els.searchInput.blur();
+      }
     });
 
     els.reviewsList.addEventListener("click", (ev) => {
