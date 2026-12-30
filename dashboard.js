@@ -1458,7 +1458,11 @@
         btn.addEventListener("click", () => openDiffModal(item));
         textCell.appendChild(btn);
       } else if (item.status === "match") {
-        textCell.appendChild(makeEl("span", "badge badge-match", "Match"));
+        const btn = makeEl("button", "badge badge-match", "Match");
+        btn.type = "button";
+        btn.title = "Open the saved review text";
+        btn.addEventListener("click", () => openDiffModal(item));
+        textCell.appendChild(btn);
       } else {
         textCell.appendChild(makeEl("span", "muted", item.status === "steam-only" ? "Steam only" : "BG only"));
       }
