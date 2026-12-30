@@ -1187,6 +1187,8 @@
     const total = state.merged.length;
     const totalHelpful = steam.reduce((s, r) => s + (r.helpful || 0), 0);
     const totalFunny = steam.reduce((s, r) => s + (r.funny || 0), 0);
+    const totalAwards = steam.reduce((s, r) => s + (Number(r.awardCount) || 0), 0);
+    const avgAwards = steam.length > 0 ? totalAwards / steam.length : 0;
     const totalBgLikes = bg.reduce((s, r) => s + (r.likes || 0), 0);
     const recCount = steam.filter((r) => r.recommended).length;
     const notRecCount = steam.length - recCount;
@@ -1211,6 +1213,8 @@
 
     els.statFunny.textContent = formatNumber(totalFunny);
     els.statBgLikesMeta.textContent = "Steam 😂 avg " + avgFunny.toFixed(1) + " per review";
+    els.statAwards.textContent = formatNumber(totalAwards);
+    els.statAwardsMeta.textContent = "Steam 🏆 avg " + avgAwards.toFixed(2) + " per review";
 
     els.statRecRatio.textContent = recPct + "%";
     els.ratioFill.style.width = recPct + "%";
@@ -1260,6 +1264,7 @@
       if (item.steam) {
         addVote("👍", item.helpful, "Steam helpful votes", "vote-steam-helpful");
         addVote("😂", item.funny, "Steam funny votes", "vote-steam-funny");
+        addVote("🏆", item.awards, "Steam awards received by this review", "vote-steam-awards");
       }
       if (item.backloggd) addVote("👍", item.bgLikes, "Backloggd likes", "vote-backloggd");
 
@@ -1357,8 +1362,8 @@
       ["/10", "steam-score", "steamScore", "steam"], ["/10", "bg-score", "bgScore", "backloggd"],
       ["★", "bg-stars", "bgStars", "backloggd"], ["Score", "score-match", "scoreMatch"],
       ["Text", "text-match", "text"], ["👍", "steam-helpful", "helpful", "steam"],
-      ["😂", "steam-funny", "funny", "steam"], ["👍", "bg-likes", "bgLikes", "backloggd"],
-      ["🏆", "awards", "awards"]
+      ["😂", "steam-funny", "funny", "steam"], ["🏆", "awards", "awards", "steam"],
+      ["👍", "bg-likes", "bgLikes", "backloggd"]
     ];
     const header = makeEl("div", "review-table-header");
     header.setAttribute("role", "row");
@@ -1490,8 +1495,8 @@
 
       row.appendChild(valueCell("steam-helpful", item.steam ? formatNumber(item.helpful) : "·", item.steam ? "Steam helpful votes" : "No Steam review"));
       row.appendChild(valueCell("steam-funny", item.steam ? formatNumber(item.funny) : "·", item.steam ? "Steam funny votes" : "No Steam review"));
-      row.appendChild(valueCell("bg-likes", item.backloggd ? formatNumber(item.bgLikes) : "·", item.backloggd ? "Backloggd likes" : "No Backloggd review"));
       row.appendChild(valueCell("awards", item.steam ? formatNumber(item.awards) : "·", item.steam ? "Steam awards received by this review" : "No Steam review"));
+      row.appendChild(valueCell("bg-likes", item.backloggd ? formatNumber(item.bgLikes) : "·", item.backloggd ? "Backloggd likes" : "No Backloggd review"));
       els.reviewsList.appendChild(row);
     }
   }
@@ -1582,35 +1587,48 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   async function resolveSteamAppName(appId) {
-    let r = await fetch("https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english");
-    if (r.status === 429) {
-      await sleep(1200);
-      r = await fetch("https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english");
-    }
-    if (r.ok) {
-      const json = await r.json();
-      const rawName = json[appId] && json[appId].success && json[appId].data && json[appId].data.name;
-      if (rawName && String(rawName).trim() && !window.ReviewParsers.isPlaceholderSteamTitle(rawName)) {
-        return String(rawName).trim();
+    const isUsableTitle = (value) => {
+      const title = String(value || "").trim();
+      return title && !window.ReviewParsers.isPlaceholderSteamTitle(title) ? title : "";
+    };
+
+    // Try Valve's appdetails endpoint first, but always continue if the request itself fails.
+    try {
+      let response = await fetch("https://store.steampowered.com/api/appdetails?appids=" + encodeURIComponent(appId) + "&l=english");
+      if (response.status === 429) {
+        await sleep(1200);
+        response = await fetch("https://store.steampowered.com/api/appdetails?appids=" + encodeURIComponent(appId) + "&l=english");
       }
+      if (response.ok) {
+        const json = await response.json();
+        const name = json[appId] && json[appId].success && json[appId].data && json[appId].data.name;
+        const title = isUsableTitle(name);
+        if (title) return title;
+      }
+    } catch (_err) {
+      // Continue to the next source when the official Store endpoint is unavailable.
     }
 
-    const pageResp = await fetch("https://steamcommunity.com/app/" + appId + "/", { credentials: "include" });
-    if (pageResp.ok) {
-      const doc = window.ReviewParsers.parseHtml(await pageResp.text());
-      const hubTitle = doc.querySelector(".apphub_AppName");
-      if (hubTitle && hubTitle.textContent.trim() && !window.ReviewParsers.isPlaceholderSteamTitle(hubTitle.textContent)) {
-        return hubTitle.textContent.trim();
+    // The Community hub can expose titles omitted by appdetails.
+    try {
+      const pageResp = await fetch("https://steamcommunity.com/app/" + encodeURIComponent(appId) + "/", { credentials: "include" });
+      if (pageResp.ok) {
+        const doc = window.ReviewParsers.parseHtml(await pageResp.text());
+        const hubTitle = doc.querySelector(".apphub_AppName");
+        const title = isUsableTitle(hubTitle && hubTitle.textContent);
+        if (title) return title;
+
+        const og = doc.querySelector('meta[property="og:title"]');
+        const metaTitle = (og && og.getAttribute("content")) || doc.title || "";
+        const cleaned = String(metaTitle).replace(/^Steam Community\s*::\s*/i, "").trim();
+        const communityTitle = isUsableTitle(cleaned);
+        if (communityTitle && !/^(steam community|error|welcome to steam)$/i.test(communityTitle)) return communityTitle;
       }
-      const og = doc.querySelector('meta[property="og:title"]');
-      const metaTitle = (og && og.getAttribute("content")) || (doc.title || "");
-      const cleaned = metaTitle.replace(/^Steam Community\s*::\s*/i, "").trim();
-      if (cleaned && !/^(steam community|error|welcome to steam)$/i.test(cleaned) && !window.ReviewParsers.isPlaceholderSteamTitle(cleaned)) {
-        return cleaned;
-      }
+    } catch (_err) {
+      // Continue to SteamDB when the Community request fails or is blocked.
     }
-    // Steam's public endpoints can omit demos and other non-standard app entries.
-    // SteamDB indexes those App IDs directly, so use it as the final title lookup.
+
+    // SteamDB is the required fallback for demos and other non-standard app IDs.
     try {
       const steamDbResp = await fetch("https://steamdb.info/app/" + encodeURIComponent(appId) + "/", {
         credentials: "omit",
@@ -1618,26 +1636,24 @@
       });
       if (steamDbResp.ok) {
         const steamDbDoc = window.ReviewParsers.parseHtml(await steamDbResp.text());
-        const heading = steamDbDoc.querySelector(".pagehead h1, .app-header h1, h1");
-        const headingTitle = heading && heading.textContent ? heading.textContent.trim() : "";
-        if (headingTitle && !window.ReviewParsers.isPlaceholderSteamTitle(headingTitle)) {
-          return headingTitle;
-        }
+        const heading = steamDbDoc.querySelector("h1");
+        const headingTitle = isUsableTitle(heading && heading.textContent);
+        if (headingTitle) return headingTitle;
 
-        const pageTitle = (steamDbDoc.title || "").trim()
-          .replace(/\\s*[·|]\\s*SteamDB\\s*$/i, "")
-          .replace(/\\s*-\\s*SteamDB\\s*$/i, "")
+        const meta = steamDbDoc.querySelector('meta[property="og:title"]');
+        const metaTitle = (meta && meta.getAttribute("content")) || steamDbDoc.title || "";
+        const cleaned = String(metaTitle)
+          .replace(/\s*[·|]\s*SteamDB\s*$/i, "")
+          .replace(/\s*-\s*SteamDB\s*$/i, "")
           .trim();
-        if (pageTitle && !window.ReviewParsers.isPlaceholderSteamTitle(pageTitle)) {
-          return pageTitle;
-        }
+        const steamDbTitle = isUsableTitle(cleaned);
+        if (steamDbTitle) return steamDbTitle;
       }
     } catch (_err) {
-      // SteamDB is a fallback only. Keep the unresolved App ID if it is unavailable.
+      // Keep the unresolved App ID if SteamDB is unavailable.
     }
     return "";
   }
-
   async function fetchSteamReviews() {
     const baseUrl = window.ReviewParsers.normalizeSteamReviewsUrl(state.settings.steamUrl);
     const maxPagesCap = Math.max(1, Math.min(50, state.settings.maxPages || 25));
