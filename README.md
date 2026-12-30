@@ -1,4 +1,4 @@
-# Writing Pulse (Firefox Extension v2.0.5)
+# Writing Pulse (Firefox Extension v2.0.6)
 
 Writing Pulse combines your Steam and Backloggd reviews, tracks engagement, Steam review awards and guide statistics, compares review wording, and provides the Writing Den, a Steam BBCode editor with saved drafts. Steam review award counts appear in a sortable trophy column. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
 
@@ -28,3 +28,6 @@ Review data is no longer written to Firefox local storage by the dashboard. The 
 The review search filters as you type and when you press Enter. It searches game titles, Steam App IDs, review IDs and URLs, review text, and edition information.
 
 Only numeric scores explicitly written in a Steam or Backloggd review count as review scores. Backloggd's star rating remains visible in its own column and is not substituted into the written-score comparison. Steam's Recommended / Not Recommended status also remains a separate platform recommendation.
+
+
+Version 2.0.6 adds Steam award totals and averages, Steam-branded award sorting, compact award counters in quick views, a dashboard tab icon, and a more reliable SteamDB title fallback.
