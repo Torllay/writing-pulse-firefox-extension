@@ -1,6 +1,6 @@
-# Writing Pulse (Firefox Extension v2.0.4)
+# Writing Pulse (Firefox Extension v2.0.5)
 
-Writing Pulse combines your Steam and Backloggd reviews, tracks engagement and guide statistics, compares review wording, and provides a Steam BBCode writing playground with saved drafts. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
+Writing Pulse combines your Steam and Backloggd reviews, tracks engagement, Steam review awards and guide statistics, compares review wording, and provides the Writing Den, a Steam BBCode editor with saved drafts. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
 
 ## GitHub sync
 
@@ -8,7 +8,7 @@ GitHub sync is optional. Without a token, use JSON import/export. With a token, 
 
 1. Create a fine-grained Personal Access Token restricted to `Torllay/writing-pulse-firefox-extension`.
 2. Grant **Contents: Read and write** permission.
-3. In Writing Pulse, use the **GitHub Sync** button in the top bar, or open **Settings** and find the GitHub data sync panel at the top.
+3. GitHub sync remains automatic in Firefox profiles that already have a saved token. Its controls are hidden from the dashboard.
 4. Paste the token and select **Save token and connect**. The token is saved only in that Firefox profile.
 5. Repeat once in each Firefox profile or browser.
 
@@ -18,7 +18,7 @@ Writing Pulse merges reviews, guides, drafts, and draft deletions when another b
 
 ## Saved drafts
 
-The Review playground supports multiple drafts, a title, optional game association, and Draft, Ready to publish, or Published status. Drafts are included in GitHub sync and JSON backups.
+The Writing Den supports multiple drafts, a title, optional game association, and Draft, Ready to publish, or Published status. Drafts are included in GitHub sync and JSON backups.
 
 ## Install
 

@@ -318,7 +318,7 @@
     (steamReviews || []).forEach((review) => {
       const id = review.reviewUrl || (review.appId ? "app:" + review.appId : "");
       if (!id) return;
-      steam[id] = { title: review.title || "Untitled review", helpful: Number(review.helpful) || 0, funny: Number(review.funny) || 0 };
+      steam[id] = { title: review.title || "Untitled review", helpful: Number(review.helpful) || 0, funny: Number(review.funny) || 0, awards: Number(review.awardCount) || 0 };
     });
     (backloggdReviews || []).forEach((review) => {
       const id = review.reviewUrl || review.gameUrl || "";
@@ -345,11 +345,13 @@
       const now = newItems[id];
       const before = oldItems[id];
       if (!before) return;
-      const change = { id, source, title: now.title, helpful: 0, funny: 0, likes: 0, votes: 0, uniqueVisitors: 0, favorites: 0, total: 0 };
+      const change = { id, source, title: now.title, helpful: 0, funny: 0, awards: 0, likes: 0, votes: 0, uniqueVisitors: 0, favorites: 0, total: 0 };
       if (source === "steam") {
         change.helpful = now.helpful - before.helpful;
         change.funny = now.funny - before.funny;
-        change.total = change.helpful + change.funny;
+        // Older snapshots have no awards field. Establish a baseline without reporting old awards as new gains.
+        change.awards = Number.isFinite(now.awards) && Number.isFinite(before.awards) ? now.awards - before.awards : 0;
+        change.total = change.helpful + change.funny + change.awards;
       } else if (source === "backloggd") {
         change.likes = now.likes - before.likes;
         change.total = change.likes;
@@ -359,7 +361,7 @@
         if (Number.isFinite(now.currentFavorites) && Number.isFinite(before.currentFavorites)) change.favorites = now.currentFavorites - before.currentFavorites;
         change.total = change.votes + change.uniqueVisitors + change.favorites;
       }
-      if (change.total !== 0 || change.helpful || change.funny || change.likes || change.votes || change.uniqueVisitors || change.favorites) changes.push(change);
+      if (change.total !== 0 || change.helpful || change.funny || change.awards || change.likes || change.votes || change.uniqueVisitors || change.favorites) changes.push(change);
     });
     return changes;
   }
@@ -376,9 +378,13 @@
     });
     if (!Object.keys(sources).some((source) => sources[source])) return;
     const id = refreshId || state.activeRefreshId || String(Date.now());
-    state.voteChanges = state.voteChanges.filter((entry) => !changes.some((change) => change.source === entry.source && change.id === entry.id));
+    const refreshedSources = Object.keys(sources).filter((source) => sources[source]);
+    state.voteChanges = state.voteChanges.filter((entry) => !refreshedSources.includes(entry.source));
     state.voteChanges.push(...changes);
     state.voteChanges.sort((a, b) => b.total - a.total || a.title.localeCompare(b.title));
+
+    // Only keep a refresh history entry when at least one tracked metric changed.
+    if (!changes.length) return;
 
     let historyEntry = state.voteHistory.find((entry) => entry.id === id);
     if (!historyEntry) {
@@ -413,6 +419,7 @@
       if (change.source === "steam") {
         if (change.helpful) metrics.appendChild(makeEl("span", "vote-change-metric", "👍 " + signed(change.helpful)));
         if (change.funny) metrics.appendChild(makeEl("span", "vote-change-metric", "😂 " + signed(change.funny)));
+        if (change.awards) metrics.appendChild(makeEl("span", "vote-change-metric", "🏆 " + signed(change.awards)));
       } else if (change.source === "backloggd") {
         if (change.likes) metrics.appendChild(makeEl("span", "vote-change-metric", "♥ " + signed(change.likes)));
       } else {
@@ -460,6 +467,7 @@
           const delta = [];
           if (change.helpful) delta.push("👍 " + (change.helpful > 0 ? "+" : "") + change.helpful);
           if (change.funny) delta.push("😂 " + (change.funny > 0 ? "+" : "") + change.funny);
+          if (change.awards) delta.push("🏆 " + (change.awards > 0 ? "+" : "") + change.awards);
           if (change.likes) delta.push("♥ " + (change.likes > 0 ? "+" : "") + change.likes);
           if (change.votes) delta.push("🗳 Votes " + (change.votes > 0 ? "+" : "") + change.votes);
           if (change.uniqueVisitors) delta.push("👁 Visitors " + (change.uniqueVisitors > 0 ? "+" : "") + change.uniqueVisitors);
@@ -1293,6 +1301,7 @@
       helpful: (a, b) => a.helpful - b.helpful,
       funny: (a, b) => a.funny - b.funny,
       bgLikes: (a, b) => a.bgLikes - b.bgLikes,
+      awards: (a, b) => a.awards - b.awards,
       newest: (a, b) => (a.sortDate || "").localeCompare(b.sortDate || ""),
       hours: (a, b) => a.hours - b.hours,
       title: (a, b) => a.title.localeCompare(b.title),
@@ -1343,7 +1352,8 @@
       ["/10", "steam-score", "steamScore", "steam"], ["/10", "bg-score", "bgScore", "backloggd"],
       ["★", "bg-stars", "bgStars", "backloggd"], ["Score", "score-match", "scoreMatch"],
       ["Text", "text-match", "text"], ["👍", "steam-helpful", "helpful", "steam"],
-      ["😂", "steam-funny", "funny", "steam"], ["👍", "bg-likes", "bgLikes", "backloggd"]
+      ["😂", "steam-funny", "funny", "steam"], ["👍", "bg-likes", "bgLikes", "backloggd"],
+      ["🏆", "awards", "awards"]
     ];
     const header = makeEl("div", "review-table-header");
     header.setAttribute("role", "row");
@@ -1383,6 +1393,7 @@
         main.appendChild(img);
       }
       const titleCol = makeEl("div", "review-title-col");
+      const titleLine = makeEl("div", "review-title-line");
       const titleText = makeEl("span", "review-title-link");
       const searchQuery = state.search.trim().toLowerCase();
       const searchMatchType = getSearchMatchType(item, searchQuery, searchQuery ? window.ReviewParsers.normalizeTitleKey(searchQuery) : "");
@@ -1392,8 +1403,9 @@
       } else {
         titleText.textContent = item.title;
       }
-      titleCol.appendChild(titleText);
-      appendSourceLinks(titleCol, item);
+      titleLine.appendChild(titleText);
+      appendSourceLinks(titleLine, item);
+      titleCol.appendChild(titleLine);
       const metaLine = makeEl("div", "review-meta-line", formatRelativeDate(item.sortDate, item.steam && item.steam.postedLabel));
       if (item.steam) metaLine.appendChild(makeEl("span", "", formatHours(item.hours)));
       if (item.editionInfo && (item.editionInfo.backloggdEdition || item.editionInfo.steamEdition)) {
@@ -1474,6 +1486,7 @@
       row.appendChild(valueCell("steam-helpful", item.steam ? formatNumber(item.helpful) : "·", item.steam ? "Steam helpful votes" : "No Steam review"));
       row.appendChild(valueCell("steam-funny", item.steam ? formatNumber(item.funny) : "·", item.steam ? "Steam funny votes" : "No Steam review"));
       row.appendChild(valueCell("bg-likes", item.backloggd ? formatNumber(item.bgLikes) : "·", item.backloggd ? "Backloggd likes" : "No Backloggd review"));
+      row.appendChild(valueCell("awards", item.steam ? formatNumber(item.awards) : "·", item.steam ? "Steam awards received by this review" : "No Steam review"));
       els.reviewsList.appendChild(row);
     }
   }

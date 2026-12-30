@@ -24,8 +24,8 @@
       <div class="topbar-actions">
         <span class="status-pill" id="statusPill">Ready</span>
         <button type="button" class="btn btn-primary" id="refreshBtn">Refresh</button>
-        <button type="button" class="btn btn-ghost" id="playgroundBtn" aria-haspopup="dialog">▤ Review playground</button>
-        <button type="button" class="btn btn-ghost" id="githubSettingsBtn" aria-label="Open GitHub sync settings">GitHub Sync</button>
+        <button type="button" class="btn btn-ghost" id="playgroundBtn" aria-haspopup="dialog">✎ Writing Den</button>
+        <button type="button" class="btn btn-ghost hidden" id="githubSettingsBtn" aria-label="Open GitHub sync settings">GitHub Sync</button>
         <button type="button" class="btn btn-ghost" id="settingsBtn" aria-expanded="false">Settings</button>
       </div>
     </div>
@@ -42,7 +42,7 @@
         <h2>Profile and sync settings</h2>
         <button type="button" class="btn btn-sm btn-ghost" id="closeSettingsBtn">Close</button>
       </div>
-      <section class="github-sync-panel" id="githubSyncPanel" aria-label="GitHub synchronisation">
+      <section class="github-sync-panel hidden" id="githubSyncPanel" aria-label="GitHub synchronisation">
         <div class="panel-header"><h3>GitHub data sync</h3><span class="muted">Optional cloud sync</span></div>
         <p class="muted">Connect this Firefox installation to your shared Writing Pulse data. Your fine-grained GitHub token is saved only in this Firefox profile. It is never included in latest-sync.json.</p>
         <label class="field github-token-field">
@@ -74,6 +74,13 @@
           <span>Score mismatch alert threshold (/10, half a star by default)</span>
           <input type="number" id="scoreToleranceInput" min="0" max="2" step="0.1" value="1.0">
         </label>
+      </div>
+      <div class="guide-settings-row">
+        <label class="field">
+          <span>Add a Steam guide URL</span>
+          <input id="guideUrlInput" type="url" placeholder="Paste a Steam guide URL" aria-label="Steam guide URL">
+        </label>
+        <button id="addGuideBtn" class="btn btn-ghost btn-sm" type="button">Add guide</button>
       </div>
       <div class="toggles-row">
         <label class="toggle">
@@ -170,10 +177,6 @@
         <a class="muted guide-profile-link" href="https://steamcommunity.com/id/Torllay/myworkshopfiles/?section=guides" target="_blank" rel="noopener noreferrer">Open all guides ↗</a>
       </div>
       <p class="guides-intro">All published guides discovered from your Steam profile, with ratings, unique visitors, and current favorites. Add a link once if a guide is not listed on your profile.</p>
-      <div class="guide-add-row">
-        <input id="guideUrlInput" type="url" placeholder="Paste a Steam guide URL" aria-label="Steam guide URL">
-        <button id="addGuideBtn" class="secondary-btn" type="button">Add guide</button>
-      </div>
       <div class="guides-list" id="guidesList">
         <p class="empty-inline">Click Refresh to load your Steam guides.</p>
       </div>
@@ -238,7 +241,7 @@
     <div class="modal-card playground-card">
       <div class="modal-header">
         <div>
-          <h2 id="playgroundTitle">Review playground</h2>
+          <h2 id="playgroundTitle">Writing Den</h2>
           <p class="muted">Draft and preview Steam BBCode formatting before posting.</p>
         </div>
         <div class="playground-header-actions"><button type="button" class="btn btn-sm btn-ghost" id="playgroundReadingBtn" aria-pressed="false">Read full screen</button><button type="button" class="btn btn-sm btn-ghost" id="closePlaygroundBtn">Close</button></div>
