@@ -1,4 +1,4 @@
-# Writing Pulse (Firefox Extension v2.0.2)
+# Writing Pulse (Firefox Extension v2.0.3)
 
 Writing Pulse combines your Steam and Backloggd reviews, tracks engagement and guide statistics, compares review wording, and provides a Steam BBCode writing playground with saved drafts. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
 

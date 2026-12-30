@@ -49,32 +49,67 @@
   const reviewSearchCache = new WeakMap();
 
   function getMergedSearchIndex(item) {
-    if (!item || typeof item !== "object") return { raw: "", normalized: "" };
+    if (!item || typeof item !== "object") {
+      return { raw: "", normalized: "", titleRaw: "", titleNormalized: "", bodyRaw: "", bodyNormalized: "", metadataRaw: "", metadataNormalized: "" };
+    }
     if (reviewSearchCache.has(item)) return reviewSearchCache.get(item);
 
     const reviews = [item.steam, item.backloggd, ...(item.backloggdAlternates || [])].filter(Boolean);
-    const values = [item.title, item.id, item.appId, item.status, item.matchMethod];
+    const titleValues = [item.title];
+    const bodyValues = [];
+    const metadataValues = [item.id, item.appId, item.status, item.matchMethod];
     reviews.forEach((review) => {
-      values.push(
-        review.title,
-        review.rawTitle,
-        review.appId,
-        review.reviewUrl,
-        review.gameUrl,
-        review.text,
-        review.edition,
-        review.editionHint
-      );
+      titleValues.push(review.title, review.rawTitle);
+      bodyValues.push(review.text);
+      metadataValues.push(review.appId, review.reviewUrl, review.gameUrl, review.edition, review.editionHint);
     });
 
-    const raw = values.filter((value) => value !== null && value !== undefined)
+    const toSearchText = (values) => values
+      .filter((value) => value !== null && value !== undefined)
       .map((value) => String(value))
       .join(" ")
       .toLowerCase();
-    const normalized = window.ReviewParsers.normalizeTitleKey(raw);
-    const index = { raw, normalized };
+    const titleRaw = toSearchText(titleValues);
+    const bodyRaw = toSearchText(bodyValues);
+    const metadataRaw = toSearchText(metadataValues);
+    const raw = [titleRaw, bodyRaw, metadataRaw].filter(Boolean).join(" ");
+    const index = {
+      raw,
+      normalized: window.ReviewParsers.normalizeTitleKey(raw),
+      titleRaw,
+      titleNormalized: window.ReviewParsers.normalizeTitleKey(titleRaw),
+      bodyRaw,
+      bodyNormalized: window.ReviewParsers.normalizeTitleKey(bodyRaw),
+      metadataRaw,
+      metadataNormalized: window.ReviewParsers.normalizeTitleKey(metadataRaw)
+    };
     reviewSearchCache.set(item, index);
     return index;
+  }
+
+  function getSearchMatchType(item, queryRaw, queryNormalized) {
+    if (!queryRaw) return "";
+    const index = getMergedSearchIndex(item);
+    const matches = (raw, normalized) =>
+      raw.includes(queryRaw) || (Boolean(queryNormalized) && normalized.includes(queryNormalized));
+    if (matches(index.titleRaw, index.titleNormalized)) return "title";
+    if (matches(index.bodyRaw, index.bodyNormalized)) return "body";
+    if (matches(index.metadataRaw, index.metadataNormalized)) return "metadata";
+    return "";
+  }
+
+  function appendSearchHighlight(element, value, query) {
+    const text = String(value || "");
+    const lowerText = text.toLowerCase();
+    const index = lowerText.indexOf(query);
+    if (!query || index < 0) {
+      element.textContent = text;
+      return;
+    }
+    element.appendChild(document.createTextNode(text.slice(0, index)));
+    const mark = makeEl("mark", "search-highlight", text.slice(index, index + query.length));
+    element.appendChild(mark);
+    element.appendChild(document.createTextNode(text.slice(index + query.length)));
   }
 
   function byId(id) {
@@ -1250,11 +1285,7 @@
       if (state.filter === "inline-vote" && !item.hasInlineVote) return false;
       if (state.filter === "edition" && (!item.editionInfo || (!item.editionInfo.backloggdEdition && !item.editionInfo.steamEdition))) return false;
 
-      if (qRaw) {
-        const searchIndex = getMergedSearchIndex(item);
-        const inNormalizedText = Boolean(qNorm) && searchIndex.normalized.includes(qNorm);
-        if (!searchIndex.raw.includes(qRaw) && !inNormalizedText) return false;
-      }
+      if (qRaw && !getSearchMatchType(item, qRaw, qNorm)) return false;
       return true;
     });
 
@@ -1279,7 +1310,15 @@
     };
     const sorter = sorters[state.sort] || sorters.helpful;
     const direction = state.sortDirection === "asc" ? 1 : -1;
-    filtered.sort((a, b) => direction * sorter(a, b) || a.title.localeCompare(b.title));
+    filtered.sort((a, b) => {
+      if (qRaw) {
+        const priority = { title: 0, body: 1, metadata: 2 };
+        const aPriority = priority[getSearchMatchType(a, qRaw, qNorm)] ?? 3;
+        const bPriority = priority[getSearchMatchType(b, qRaw, qNorm)] ?? 3;
+        if (aPriority !== bPriority) return aPriority - bPriority;
+      }
+      return direction * sorter(a, b) || a.title.localeCompare(b.title);
+    });
 
     return filtered;
   }
@@ -1344,7 +1383,15 @@
         main.appendChild(img);
       }
       const titleCol = makeEl("div", "review-title-col");
-      const titleText = makeEl("span", "review-title-link", item.title);
+      const titleText = makeEl("span", "review-title-link");
+      const searchQuery = state.search.trim().toLowerCase();
+      const searchMatchType = getSearchMatchType(item, searchQuery, searchQuery ? window.ReviewParsers.normalizeTitleKey(searchQuery) : "");
+      if (searchMatchType === "title") {
+        titleText.classList.add("search-hit-title");
+        appendSearchHighlight(titleText, item.title, searchQuery);
+      } else {
+        titleText.textContent = item.title;
+      }
       titleCol.appendChild(titleText);
       appendSourceLinks(titleCol, item);
       const metaLine = makeEl("div", "review-meta-line", formatRelativeDate(item.sortDate, item.steam && item.steam.postedLabel));
@@ -1400,6 +1447,10 @@
 
       const textCell = makeEl("div", "review-cell col-text-match");
       textCell.setAttribute("role", "cell");
+      if (searchMatchType === "body") {
+        textCell.classList.add("search-hit-text");
+        textCell.title = "Your search term appears in the review text.";
+      }
       if (item.status === "diff") {
         const btn = makeEl("button", "badge badge-diff", "Diff " + formatDiffPct(item.diff));
         btn.type = "button";
@@ -1410,6 +1461,9 @@
         textCell.appendChild(makeEl("span", "badge badge-match", "Match"));
       } else {
         textCell.appendChild(makeEl("span", "muted", item.status === "steam-only" ? "Steam only" : "BG only"));
+      }
+      if (searchMatchType === "body") {
+        textCell.appendChild(makeEl("span", "search-hit-indicator", "Text match"));
       }
       row.appendChild(textCell);
 
