@@ -444,7 +444,7 @@
     const container = els.voteHistoryList;
     if (!container) return;
     clearEl(container);
-    const history = state.voteHistory.slice().reverse();
+    const history = state.voteHistory.filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0).slice().reverse();
     if (!history.length) {
       container.appendChild(makeEl("p", "empty-inline", "Your last five refreshes will appear here as vote changes are recorded."));
       return;
@@ -713,7 +713,7 @@
       diagnostics: state.diagnostics,
       voteSnapshot: state.voteSnapshot,
       voteChanges: state.voteChanges,
-      voteHistory: state.voteHistory,
+      voteHistory: state.voteHistory.filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0),
       guides: state.guides,
       manualGuides: state.manualGuides,
       drafts: state.drafts,
@@ -784,7 +784,8 @@
       diagnostics: localSnapshotIsNewer ? (local.diagnostics || remote.diagnostics || null) : (remote.diagnostics || local.diagnostics || null),
       voteSnapshot: localSnapshotIsNewer ? (local.voteSnapshot || remote.voteSnapshot || null) : (remote.voteSnapshot || local.voteSnapshot || null),
       voteChanges: localSnapshotIsNewer ? (local.voteChanges || remote.voteChanges || []) : (remote.voteChanges || local.voteChanges || []),
-      voteHistory: mergeSyncRecords(remote.voteHistory, local.voteHistory, (item) => String(item.id || item.timestamp || ""), "timestamp").slice(-5),
+      voteHistory: mergeSyncRecords(remote.voteHistory, local.voteHistory, (item) => String(item.id || item.timestamp || ""), "timestamp")
+        .filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0).slice(-5),
       guides: mergeSyncRecords(remote.guides, local.guides, (item) => String(item.id || ""), "lastCheckedAt"),
       manualGuides: mergeSyncRecords(remote.manualGuides, local.manualGuides, (item) => String(item.id || ""), "updatedAt"),
       drafts,
@@ -804,7 +805,9 @@
     state.diagnostics = payload.diagnostics || null;
     state.voteSnapshot = payload.voteSnapshot || buildVoteSnapshot(state.steamReviews, state.backloggdReviews, payload.guides || []);
     state.voteChanges = Array.isArray(payload.voteChanges) ? payload.voteChanges : [];
-    state.voteHistory = Array.isArray(payload.voteHistory) ? payload.voteHistory.slice(-5) : [];
+    state.voteHistory = Array.isArray(payload.voteHistory)
+      ? payload.voteHistory.filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0).slice(-5)
+      : [];
     state.guides = Array.isArray(payload.guides) ? payload.guides : [];
     state.manualGuides = Array.isArray(payload.manualGuides) ? payload.manualGuides : [];
     state.drafts = Array.isArray(payload.drafts) ? payload.drafts : [];
@@ -1039,7 +1042,9 @@
     state.diagnostics = data.rpDiagnostics || null;
     state.voteSnapshot = data.rpVoteSnapshot || null;
     state.voteChanges = Array.isArray(data.rpVoteChanges) ? data.rpVoteChanges : [];
-    state.voteHistory = Array.isArray(data.rpVoteHistory) ? data.rpVoteHistory.slice(-5) : [];
+    state.voteHistory = Array.isArray(data.rpVoteHistory)
+      ? data.rpVoteHistory.filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0).slice(-5)
+      : [];
     state.guides = Array.isArray(data.rpGuides) ? data.rpGuides : [];
     state.manualGuides = Array.isArray(data.rpManualGuides) ? data.rpManualGuides : [];
 
@@ -1917,7 +1922,7 @@
       diagnostics: state.diagnostics,
       voteSnapshot: state.voteSnapshot,
       voteChanges: state.voteChanges,
-      voteHistory: state.voteHistory,
+      voteHistory: state.voteHistory.filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0),
       guides: state.guides,
       manualGuides: state.manualGuides,
       drafts: state.drafts,
@@ -1956,7 +1961,8 @@
         if (parsed.voteSnapshot && typeof parsed.voteSnapshot === "object") state.voteSnapshot = parsed.voteSnapshot;
         if (Array.isArray(parsed.voteChanges)) state.voteChanges = parsed.voteChanges;
         else state.voteChanges = [];
-        if (Array.isArray(parsed.voteHistory)) state.voteHistory = parsed.voteHistory.slice(-5);
+        if (Array.isArray(parsed.voteHistory)) state.voteHistory = parsed.voteHistory
+          .filter((entry) => Array.isArray(entry.changes) && entry.changes.length > 0).slice(-5);
         if (Array.isArray(parsed.guides)) state.guides = parsed.guides;
         if (Array.isArray(parsed.manualGuides)) state.manualGuides = parsed.manualGuides;
         if (Array.isArray(parsed.drafts)) state.drafts = parsed.drafts;
