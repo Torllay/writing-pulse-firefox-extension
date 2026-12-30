@@ -45,15 +45,32 @@
   const els = {};
   const reviewSearchCache = new WeakMap();
 
-  function getReviewSearchIndex(review) {
-    if (!review || typeof review !== "object") return { raw: "", normalized: "" };
-    if (reviewSearchCache.has(review)) return reviewSearchCache.get(review);
-    const titles = [review.title, review.rawTitle || ""].filter(Boolean);
-    const index = {
-      raw: [review.title, review.rawTitle || "", review.appId, review.reviewUrl, review.text, review.edition, review.editionHint].join(" ").toLowerCase(),
-      normalized: titles.map(window.ReviewParsers.normalizeTitleKey).join(" ")
-    };
-    reviewSearchCache.set(review, index);
+  function getMergedSearchIndex(item) {
+    if (!item || typeof item !== "object") return { raw: "", normalized: "" };
+    if (reviewSearchCache.has(item)) return reviewSearchCache.get(item);
+
+    const reviews = [item.steam, item.backloggd, ...(item.backloggdAlternates || [])].filter(Boolean);
+    const values = [item.title, item.id, item.appId, item.status, item.matchMethod];
+    reviews.forEach((review) => {
+      values.push(
+        review.title,
+        review.rawTitle,
+        review.appId,
+        review.reviewUrl,
+        review.gameUrl,
+        review.text,
+        review.edition,
+        review.editionHint
+      );
+    });
+
+    const raw = values.filter((value) => value !== null && value !== undefined)
+      .map((value) => String(value))
+      .join(" ")
+      .toLowerCase();
+    const normalized = window.ReviewParsers.normalizeTitleKey(raw);
+    const index = { raw, normalized };
+    reviewSearchCache.set(item, index);
     return index;
   }
 
@@ -1097,8 +1114,9 @@
       if (state.filter === "edition" && (!item.editionInfo || (!item.editionInfo.backloggdEdition && !item.editionInfo.steamEdition))) return false;
 
       if (qRaw) {
-        const inTitleNorm = Boolean(qNorm) && item.searchNorm.includes(qNorm);
-        if (!item.searchRaw.includes(qRaw) && !inTitleNorm) return false;
+        const searchIndex = getMergedSearchIndex(item);
+        const inNormalizedText = Boolean(qNorm) && searchIndex.normalized.includes(qNorm);
+        if (!searchIndex.raw.includes(qRaw) && !inNormalizedText) return false;
       }
       return true;
     });
@@ -1228,7 +1246,7 @@
 
       const bgScore = item.backloggdScoreOutOfTen;
       const bgComparisonScore = item.backloggdComparisonScoreOutOfTen;
-      const bgScoreCell = valueCell("bg-score", bgScore !== null && bgScore !== undefined ? formatScore(bgScore, true) : (bgComparisonScore !== null && bgComparisonScore !== undefined ? formatScore(bgComparisonScore, true) : "·"), bgScore !== null && bgScore !== undefined ? "Last explicit score written in the Backloggd review text, out of 10" : (bgComparisonScore !== null && bgComparisonScore !== undefined ? "Backloggd star rating converted to /10 for score comparison" : "No Backloggd score or star rating found"));
+      const bgScoreCell = valueCell("bg-score", bgScore !== null && bgScore !== undefined ? formatScore(bgScore, true) : "·", bgScore !== null && bgScore !== undefined ? "Explicit score written in the Backloggd review text, out of 10" : "No score explicitly written in the Backloggd review text");
       if (item.scoreMismatch) bgScoreCell.classList.add("score-alert");
       row.appendChild(bgScoreCell);
 
@@ -1236,10 +1254,10 @@
       row.appendChild(valueCell("bg-stars", stars !== null && stars !== undefined ? stars.toFixed(1).replace(/\.0$/, "") + "★" : "·", stars !== null && stars !== undefined ? "Backloggd star rating, " + stars.toFixed(1) + " out of 5. This is separate from the exact score written in the review." : "No Backloggd star rating"));
 
       let scoreLabel = "·";
-      let scoreTitle = "A Steam score and either a written Backloggd score or Backloggd star rating are required for comparison.";
+      let scoreTitle = "A score must be explicitly written in both review texts to compare them. Platform star ratings and recommendation votes are separate.";
       if (item.scoreDelta !== null && item.scoreDelta !== undefined) {
         scoreLabel = item.scoreMismatch ? "≠" : "✓";
-        scoreTitle = "Steam " + formatScore(steamScore, true) + "/10 vs Backloggd " + formatScore(bgComparisonScore, true) + "/10" + (bgScore === null ? " (converted from Backloggd stars)" : " (written in review)") + ", difference " + formatScore(item.scoreDelta, true) + ", alert threshold " + formatScore(parseScoreTolerance(state.settings.scoreTolerance), true) + "/10";
+        scoreTitle = "Steam " + formatScore(steamScore, true) + "/10 vs Backloggd " + formatScore(bgComparisonScore, true) + "/10, both explicitly written in review text. Difference " + formatScore(item.scoreDelta, true) + ", alert threshold " + formatScore(parseScoreTolerance(state.settings.scoreTolerance), true) + "/10";
       }
       row.appendChild(valueCell("score-match", scoreLabel, scoreTitle));
 
@@ -2050,9 +2068,18 @@
       setStatus("Cache cleared", "");
     });
 
-    els.searchInput.addEventListener("input", () => {
+    const applySearch = () => {
       state.search = els.searchInput.value;
       renderReviewsList();
+    };
+    els.searchInput.addEventListener("input", applySearch);
+    els.searchInput.addEventListener("change", applySearch);
+    els.searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        applySearch();
+        els.searchInput.blur();
+      }
     });
 
     els.reviewsList.addEventListener("click", (ev) => {

@@ -975,26 +975,30 @@
 
   function extractExplicitReviewScore(text, trailingVote) {
     if (trailingVote && trailingVote.outOfTen !== null && trailingVote.outOfTen !== undefined &&
-        Number(trailingVote.base) === 10 && (trailingVote.format === "ratio10" || trailingVote.format === "outOf10" || trailingVote.labeled === true)) {
+        (Number(trailingVote.base) === 10 || Number(trailingVote.base) === 5) &&
+        (trailingVote.format === "ratio10" || trailingVote.format === "ratio5" ||
+         trailingVote.format === "outOf10" || trailingVote.format === "outOf5" || trailingVote.labeled === true)) {
       return Number(trailingVote.outOfTen);
     }
     const source = String(text || "");
-    // An explicit X/10 anywhere in the review is a score. Star ratings and
-    // generic Backloggd rating metadata are deliberately not considered votes.
-    const ratio = /(^|[^0-9])((?:10(?:[.,]0+)?|[0-9](?:[.,][0-9]{1,2})?))[ \t]*\/[ \t]*10(?:\.0+)?(?![0-9])/gim;
-    const outOf = /(^|[^0-9])((?:10(?:[.,]0+)?|[0-9](?:[.,][0-9]{1,2})?))[ \t]+out[ \t]+of[ \t]+10(?![0-9])/gim;
+    // Explicit /10 and /5 scores written in review text are normalised to /10.
+    // Platform star metadata is deliberately not considered a written review score.
+    const ratio = /(^|[^0-9])((?:10(?:[.,]0+)?|[0-9](?:[.,][0-9]{1,2})?))[ \t]*\/[ \t]*(10|5)(?:\.0+)?(?![0-9])/gim;
+    const outOf = /(^|[^0-9])((?:10(?:[.,]0+)?|[0-9](?:[.,][0-9]{1,2})?))[ \t]+out[ \t]+of[ \t]+(10|5)(?![0-9])/gim;
     const candidates = [];
     let match;
     while ((match = ratio.exec(source)) !== null) {
       const value = Number(match[2].replace(",", "."));
-      if (Number.isFinite(value) && value >= 0 && value <= 10) {
-        candidates.push({ index: match.index + match[1].length, value: Number(value.toFixed(2)) });
+      const base = Number(match[3]);
+      if (Number.isFinite(value) && Number.isFinite(base) && value >= 0 && value <= base) {
+        candidates.push({ index: match.index + match[1].length, value: Number(((value / base) * 10).toFixed(2)) });
       }
     }
     while ((match = outOf.exec(source)) !== null) {
       const value = Number(match[2].replace(",", "."));
-      if (Number.isFinite(value) && value >= 0 && value <= 10) {
-        candidates.push({ index: match.index + match[1].length, value: Number(value.toFixed(2)) });
+      const base = Number(match[3]);
+      if (Number.isFinite(value) && Number.isFinite(base) && value >= 0 && value <= base) {
+        candidates.push({ index: match.index + match[1].length, value: Number(((value / base) * 10).toFixed(2)) });
       }
     }
     candidates.sort((a, b) => a.index - b.index);
@@ -1124,8 +1128,8 @@
         }
       }
 
-      // Prefer explicit scores written in each review. If Backloggd has no written score,
-      // use its half-star rating converted to /10 as the comparison reference.
+      // Only scores explicitly written in review text count as review votes.
+      // Backloggd's platform star rating remains separate and is never substituted for a written score.
       const steamScoreOutOfTen = extractExplicitReviewScore(st.text, sm.trailingVote);
       const backloggdScoreOutOfTen = bm ? extractExplicitReviewScore(bg.text, bm.trailingVote) : null;
       const backloggdStars = bg && bg.ratingOutOfTen !== null
@@ -1135,9 +1139,7 @@
       const scoreSource = steamScoreOutOfTen !== null
         ? "Steam review text"
         : (backloggdScoreOutOfTen !== null ? "Backloggd review text" : null);
-      const backloggdComparisonScoreOutOfTen = backloggdScoreOutOfTen !== null
-        ? backloggdScoreOutOfTen
-        : (backloggdStars !== null ? Number((backloggdStars * 2).toFixed(2)) : null);
+      const backloggdComparisonScoreOutOfTen = backloggdScoreOutOfTen;
       const scoreDelta = (steamScoreOutOfTen !== null && backloggdComparisonScoreOutOfTen !== null)
         ? Number(Math.abs(backloggdComparisonScoreOutOfTen - steamScoreOutOfTen).toFixed(2))
         : null;
@@ -1213,7 +1215,7 @@
         steamScoreOutOfTen: null,
         backloggdScoreOutOfTen: extractExplicitReviewScore(bg.text, bm.trailingVote),
         backloggdStars: bg.ratingOutOfTen !== null ? Number((bg.ratingOutOfTen / 2).toFixed(2)) : null,
-        backloggdComparisonScoreOutOfTen: bg.ratingOutOfTen !== null ? Number(bg.ratingOutOfTen.toFixed(2)) : null,
+        backloggdComparisonScoreOutOfTen: null,
         scoreDelta: null,
         scoreMismatch: false,
         steamVote: null,
