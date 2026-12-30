@@ -8,7 +8,7 @@ GitHub sync continues automatically in Firefox profiles that already have a save
 
 The token is never included in `latest-sync.json`. The sync file, saved drafts, and Git commit history are public because this repository is public.
 
-Writing Pulse merges reviews, guides, drafts, and draft deletions when another browser has updated the shared file. If two browsers save at almost the same time, it retries against the latest GitHub version instead of leaving the extension blocked in a conflict state. Use **Sync now** to trigger a manual sync. **Merge latest remote data** also preserves local additions while bringing in remote changes.
+Writing Pulse merges reviews, guides, drafts, and draft deletions when another browser has updated the shared file. If two browsers save at almost the same time, it retries against the latest GitHub version instead of leaving the extension blocked in a conflict state. Sync runs automatically in connected profiles. The dashboard does not expose manual sync controls.
 
 ## Saved drafts
 
