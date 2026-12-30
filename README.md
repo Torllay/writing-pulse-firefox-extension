@@ -1,6 +1,6 @@
-# Writing Pulse (Firefox Extension v2.0.1)
+# Writing Pulse (Firefox Extension v2.0.0)
 
-Writing Pulse combines your Steam and Backloggd reviews, tracks engagement and guide statistics, compares review wording, and provides a Steam BBCode writing playground with saved drafts. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
+Writing Pulse combines your Steam and Backloggd reviews, tracks engagement and guide statistics, compares review wording, and provides a Steam BBCode writing playground with saved drafts. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
 
 ## GitHub sync
 
@@ -26,10 +26,3 @@ Download the repository ZIP, extract it, then package the extension files themse
 ## Storage
 
 Review data is no longer written to Firefox local storage by the dashboard. The GitHub token and temporary browser workflow state are stored locally. Without GitHub sync, use Export JSON and Import JSON to keep data between sessions.
-
-
-## Search and written review scores
-
-The review search filters as you type and when you press Enter. It searches game titles, Steam App IDs, review IDs and URLs, review text, and edition information.
-
-Only numeric scores explicitly written in a Steam or Backloggd review count as review scores. Backloggd's star rating remains visible in its own column and is not substituted into the written-score comparison. Steam's Recommended / Not Recommended status also remains a separate platform recommendation.
