@@ -428,6 +428,9 @@
       const funnyMatch = headerText.match(/([\d,]+)\s+pe(?:ople|rson)\s+found\s+this\s+review\s+funny/i);
       const helpful = helpfulMatch ? parseNumber(helpfulMatch[1]) : 0;
       const funny = funnyMatch ? parseNumber(funnyMatch[1]) : 0;
+      const awardCount = Array.from(box.querySelectorAll(".review_award_ctn .review_award_count"))
+        .filter((countEl) => !countEl.closest(".more_btn"))
+        .reduce((total, countEl) => total + parseNumber(countEl.textContent), 0);
 
       // Hours played
       const hoursEl = rightCol.querySelector(".hours");
@@ -473,6 +476,7 @@
         recommended,
         helpful,
         funny,
+        awardCount,
         hours,
         hoursAtReview,
         postedLabel,
@@ -1189,6 +1193,7 @@
         helpful: st.helpful || 0,
         funny: st.funny || 0,
         bgLikes: bg ? (bg.likes || 0) + (groupedBgBySteam.get(si) || []).reduce((sum, entry) => sum + (entry.bg.likes || 0), 0) : 0,
+        awards: Number(st.awardCount) || 0,
         recommended: st.recommended
       });
     }
@@ -1233,6 +1238,7 @@
         helpful: 0,
         funny: 0,
         bgLikes: bg.likes || 0,
+        awards: 0,
         recommended: null
       });
     }

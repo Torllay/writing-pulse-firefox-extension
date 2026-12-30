@@ -484,10 +484,10 @@ h2 {
 .review-table-header,
 .review-row {
   display: grid;
-  grid-template-columns: minmax(210px, 2fr) 48px 66px 66px 66px 48px 92px 66px 62px 58px;
+  grid-template-columns: minmax(210px, 2fr) 48px 66px 66px 66px 48px 92px 66px 62px 58px 54px;
   align-items: center;
   gap: 8px;
-  min-width: 930px;
+  min-width: 990px;
 }
 
 .review-table-header {
@@ -530,7 +530,7 @@ h2 {
 .review-head-cell { overflow: visible; }
 .col-game { text-align: left; }
 .col-rec, .col-steam-score, .col-bg-score, .col-bg-stars,
-.col-score-match, .col-steam-helpful, .col-steam-funny, .col-bg-likes { text-align: center; }
+.col-score-match, .col-steam-helpful, .col-steam-funny, .col-bg-likes, .col-awards { text-align: center; }
 .col-score-match { font-size: 17px; font-weight: 700; }
 .col-text-match { text-align: center; }
 
@@ -856,7 +856,9 @@ h2 {
 .source-icon-backloggd:hover { border-color: #badefc; }
 .review-title-col { flex: 1; min-width: 0; }
 .review-title-link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-title-col .source-links { margin-top: 5px; }
+.review-title-line { display:flex; align-items:center; gap:8px; min-width:0; }
+.review-title-line .review-title-link { flex:0 1 auto; min-width:0; }
+.review-title-line .source-links { margin-top:0; gap:4px; }
 .compact-left { flex-direction: row; align-items: center; flex-wrap: wrap; column-gap: 9px; }
 .compact-sub { flex-basis: 100%; }
 .recommendation-icon { display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; border-radius: 7px; font-size: 14px; }
@@ -950,6 +952,12 @@ h2 {
 
 .guide-sync-warning { margin:0 0 9px; color:var(--muted); font-size:10px; line-height:1.4; }
 
+.guide-settings-row { display:flex; align-items:flex-end; gap:10px; }
+.guide-settings-row .field { flex:1; min-width:0; }
+@media (max-width:560px) {
+  .guide-settings-row { flex-direction:column; align-items:stretch; }
+  .guide-settings-row button { width:100%; }
+}
 .guide-add-row { display:flex; gap:8px; margin:0 0 12px; }
 .guide-add-row input { flex:1; min-width:0; padding:9px 11px; border:1px solid var(--border); border-radius:7px; color:var(--text); background:rgba(255,255,255,.035); font:inherit; font-size:12px; }
 .guide-add-row button { flex:0 0 auto; }

@@ -1,24 +1,18 @@
-# Writing Pulse (Firefox Extension v2.0.4)
+# Writing Pulse (Firefox Extension v2.0.5)
 
-Writing Pulse combines your Steam and Backloggd reviews, tracks engagement and guide statistics, compares review wording, and provides a Steam BBCode writing playground with saved drafts. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
+Writing Pulse combines your Steam and Backloggd reviews, tracks engagement, Steam review awards and guide statistics, compares review wording, and provides the Writing Den, a Steam BBCode editor with saved drafts. Steam review award counts appear in a sortable trophy column. Review search covers game titles, App IDs, review URLs and IDs, review text, and edition names. Numeric review scores are counted only when explicitly written in the review text. Backloggd star ratings and Steam recommendation status remain separate platform ratings. When Steam's own endpoints cannot resolve an App ID, it also checks SteamDB's direct App ID page, which helps identify demos and other non-standard entries.
 
 ## GitHub sync
 
-GitHub sync is optional. Without a token, use JSON import/export. With a token, the shared dataset is stored in `latest-sync.json` in this public repository.
-
-1. Create a fine-grained Personal Access Token restricted to `Torllay/writing-pulse-firefox-extension`.
-2. Grant **Contents: Read and write** permission.
-3. In Writing Pulse, use the **GitHub Sync** button in the top bar, or open **Settings** and find the GitHub data sync panel at the top.
-4. Paste the token and select **Save token and connect**. The token is saved only in that Firefox profile.
-5. Repeat once in each Firefox profile or browser.
+GitHub sync continues automatically in Firefox profiles that already have a saved token. Its controls are intentionally hidden from the dashboard. Profiles without a saved token can use JSON import/export instead. The shared dataset is stored in `latest-sync.json` in this public repository.
 
 The token is never included in `latest-sync.json`. The sync file, saved drafts, and Git commit history are public because this repository is public.
 
-Writing Pulse merges reviews, guides, drafts, and draft deletions when another browser has updated the shared file. If two browsers save at almost the same time, it retries against the latest GitHub version instead of leaving the extension blocked in a conflict state. Use **Sync now** to trigger a manual sync. **Merge latest remote data** also preserves local additions while bringing in remote changes.
+Writing Pulse merges reviews, guides, drafts, and draft deletions when another browser has updated the shared file. If two browsers save at almost the same time, it retries against the latest GitHub version instead of leaving the extension blocked in a conflict state. Sync runs automatically in connected profiles. The dashboard does not expose manual sync controls.
 
 ## Saved drafts
 
-The Review playground supports multiple drafts, a title, optional game association, and Draft, Ready to publish, or Published status. Drafts are included in GitHub sync and JSON backups.
+The Writing Den supports multiple drafts, a title, optional game association, and Draft, Ready to publish, or Published status. Drafts are included in GitHub sync and JSON backups.
 
 ## Install
 

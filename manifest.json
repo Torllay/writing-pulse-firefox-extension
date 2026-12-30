@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Writing Pulse",
-  "version": "2.0.4",
-  "description": "Writing Pulse review dashboard with reliable GitHub sync, saved drafts, SteamDB title lookup and review search.",
+  "version": "2.0.5",
+  "description": "Writing Pulse review dashboard with Steam and Backloggd engagement, Steam review awards, saved drafts and guide statistics.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
